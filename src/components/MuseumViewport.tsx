@@ -172,6 +172,82 @@ function clampInsideMuseumXZ(
   };
 }
 
+function computeExhibitViewingPose(
+  stop: {
+    galleryIndex: number;
+    walkPos: THREE.Vector3;
+    framePos: THREE.Vector3;
+  },
+  couplePos: THREE.Vector3,
+  galleryZones: Array<{ zMin: number; zMax: number }>,
+  outCamPos: THREE.Vector3,
+  outCamTarget: THREE.Vector3
+) {
+  const fx = stop.framePos.x;
+  const fy = stop.framePos.y;
+  const fz = stop.framePos.z;
+  let nx = couplePos.x - fx;
+  let nz = couplePos.z - fz;
+  const nLen = Math.hypot(nx, nz) || 1;
+  nx /= nLen;
+  nz /= nLen;
+
+  const px = -nz;
+  const pz = nx;
+  const gz = galleryZones[stop.galleryIndex];
+  const zMid = gz ? (gz.zMin + gz.zMax) * 0.5 : couplePos.z;
+  const toMidZ = zMid - couplePos.z;
+  const sideSign =
+    Math.abs(toMidZ) > 0.15 ? (pz * toMidZ >= 0 ? 1 : -1) : pz >= 0 ? 1 : -1;
+
+  outCamPos.set(
+    couplePos.x + nx * 2.45 + px * 0.92 * sideSign,
+    1.72,
+    couplePos.z + nz * 2.45 + pz * 0.92 * sideSign
+  );
+  outCamTarget.set(
+    THREE.MathUtils.lerp(couplePos.x, fx, 0.72),
+    THREE.MathUtils.lerp(1.32, fy, 0.75),
+    THREE.MathUtils.lerp(couplePos.z, fz, 0.72)
+  );
+}
+
+function pullCameraClearOfWalls(
+  coupleX: number,
+  coupleZ: number,
+  goalPos: THREE.Vector3,
+  obstacles: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>
+) {
+  let safeT = 1.0;
+  for (let step = 1; step <= 5; step++) {
+    const t = step * 0.2;
+    const sx = THREE.MathUtils.lerp(coupleX, goalPos.x, t);
+    const sz = THREE.MathUtils.lerp(coupleZ, goalPos.z, t);
+    let blocked = false;
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (o.minX > -6.0 && o.maxX < 6.0) continue;
+      if (
+        sx > o.minX - 0.3 &&
+        sx < o.maxX + 0.3 &&
+        sz > o.minZ - 0.3 &&
+        sz < o.maxZ + 0.3
+      ) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) {
+      safeT = Math.max(0.28, (step - 1) * 0.2);
+      break;
+    }
+  }
+  if (safeT < 1.0) {
+    goalPos.x = THREE.MathUtils.lerp(coupleX, goalPos.x, safeT);
+    goalPos.z = THREE.MathUtils.lerp(coupleZ, goalPos.z, safeT);
+  }
+}
+
 interface TourWaypoint {
   x: number;
   z: number;
@@ -360,6 +436,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       orbitAngle: number;
     };
     autoCameraActive: boolean;
+    userOrbiting: boolean;
+    userOrbitCooldown: number;
+    camFollowYaw: number;
     prevStage: AvatarStage;
     proposalTriggered: boolean;
     kissOrbitAngle: number;
@@ -469,8 +548,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     const rt = runtimeRef.current;
     if (!rt) return;
     if (wasPaused && !autoTourPaused && stage === 'tour') {
+      rt.userOrbiting = false;
       rt.autoCameraActive = true;
       rt.flight.active = false;
+      rt.camFollowYaw = rt.coupleRig.rotation.y;
       const stops = rt.museum.exhibitStops;
       const idx = rt.autoTour.stopIndex;
       if (idx < stops.length) {
@@ -589,6 +670,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             waypoints: [{ x: pPos.x, z: pPos.z }],
           };
         }
+        rt.userOrbiting = false;
+        rt.autoCameraActive = true;
+        rt.camFollowYaw = rt.coupleRig.rotation.y;
         rt.flight = {
           active: true,
           elapsed: 0,
@@ -596,8 +680,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           fromPos: rt.camera.position.clone(),
           toPos: new THREE.Vector3(
             rt.coupleRig.position.x + 0.45,
-            2.18,
-            rt.coupleRig.position.z + 3.7
+            2.08,
+            rt.coupleRig.position.z + 3.1
           ),
           fromTarget: rt.controls.target.clone(),
           toTarget: new THREE.Vector3(
@@ -649,12 +733,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         lastCaptionIdxRef.current = stop.index;
         callbacksRef.current.onActiveFrameCaption({ index: stop.index, memory: stop.memory });
 
-        const sinY = Math.sin(stop.walkYaw);
-        const cosY = Math.cos(stop.walkYaw);
-        const rawToPos = new THREE.Vector3(
-          stop.walkPos.x + sinY * 3.55 + cosY * 0.3,
-          1.98,
-          stop.walkPos.z + cosY * 3.55 - sinY * 0.3
+        rt.camFollowYaw = stop.walkYaw;
+        const rawToPos = new THREE.Vector3();
+        const rawToTarget = new THREE.Vector3();
+        computeExhibitViewingPose(
+          stop,
+          stop.walkPos,
+          rt.museum.galleryZones,
+          rawToPos,
+          rawToTarget
         );
         const clamped = clampInsideMuseumXZ(
           stop.walkPos.x,
@@ -666,6 +753,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         );
         rawToPos.x = clamped.x;
         rawToPos.z = clamped.z;
+        pullCameraClearOfWalls(stop.walkPos.x, stop.walkPos.z, rawToPos, rt.museum.obstacles);
 
         rt.flight = {
           active: true,
@@ -674,7 +762,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           fromPos: rt.camera.position.clone(),
           toPos: rawToPos,
           fromTarget: rt.controls.target.clone(),
-          toTarget: stop.framePos.clone(),
+          toTarget: rawToTarget,
         };
       }
     } else if (tourRequest.type === 'secret_room') {
@@ -920,6 +1008,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         orbitAngle: 0.28,
       },
       autoCameraActive: true,
+      userOrbiting: false,
+      userOrbitCooldown: 0,
+      camFollowYaw: savedCoupleYaw.current,
       prevStage: stageRef.current,
       proposalTriggered: false,
       kissOrbitAngle: 0,
@@ -932,10 +1023,17 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     const onControlStart = () => {
       if (stageRef.current === 'intro') return;
+      rt.userOrbiting = true;
+      rt.userOrbitCooldown = 1.6;
       rt.autoCameraActive = false;
       rt.flight.active = false;
     };
+    const onControlEnd = () => {
+      rt.userOrbiting = false;
+      rt.userOrbitCooldown = 1.4;
+    };
     controls.addEventListener('start', onControlStart);
+    controls.addEventListener('end', onControlEnd);
 
     const keys: Record<string, boolean> = {};
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1230,6 +1328,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
       // 2. MOVEMENT, GUIDED AUTO-TOUR & BALLROOM DANCE CHOREOGRAPHY
       let walkSpeed = introWalkSpeed;
+      let activeViewingStop: (typeof museum.exhibitStops)[number] | null = null;
+      let tourInputActive = false;
       if (currStage === 'tour') {
         let inX = joystickVecRef.current.x;
         let inZ = joystickVecRef.current.y;
@@ -1239,11 +1339,12 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         if (keys['KeyD'] || keys['ArrowRight']) inX += 1;
 
         const len = Math.hypot(inX, inZ);
+        tourInputActive = len > 0.05;
         if (len > 1) {
           inX /= len;
           inZ /= len;
         }
-        if (len > 0.05) {
+        if (tourInputActive) {
           rt.autoCameraActive = true;
           rt.flight.active = false;
           if (!autoTourPausedRef.current) {
@@ -1644,6 +1745,49 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       );
 
       // 4. CAMERA DAMPING & WALL-CLAMPED FOLLOW
+      if (currStage === 'tour') {
+        if (
+          !autoTourPausedRef.current &&
+          rt.autoTour.phase === 'viewing' &&
+          rt.autoTour.stopIndex < museum.exhibitStops.length
+        ) {
+          activeViewingStop = museum.exhibitStops[rt.autoTour.stopIndex];
+        } else if (
+          autoTourPausedRef.current &&
+          walkSpeed < 0.08 &&
+          !tourInputActive &&
+          museum.exhibitStops.length > 0
+        ) {
+          let nearStop: (typeof museum.exhibitStops)[number] | null = null;
+          let nearDist = Infinity;
+          for (const st of museum.exhibitStops) {
+            const d = Math.hypot(
+              coupleRig.position.x - st.framePos.x,
+              coupleRig.position.z - st.framePos.z
+            );
+            if (d < nearDist) {
+              nearDist = d;
+              nearStop = st;
+            }
+          }
+          if (nearStop && nearDist < 2.85) {
+            activeViewingStop = nearStop;
+          }
+        }
+
+        // Keep camera moving with the couple whenever they walk or visit a frame (unless actively dragging)
+        if (!rt.userOrbiting && !rt.autoCameraActive) {
+          if (walkSpeed > 0.08 || (!autoTourPausedRef.current && activeViewingStop)) {
+            rt.autoCameraActive = true;
+          } else if (!autoTourPausedRef.current) {
+            rt.userOrbitCooldown -= timerDt;
+            if (rt.userOrbitCooldown <= 0) {
+              rt.autoCameraActive = true;
+            }
+          }
+        }
+      }
+
       if (currStage !== 'intro') {
         if (rt.flight.active) {
           rt.flight.elapsed += dt;
@@ -1658,18 +1802,37 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             _camGoalPos.set(0, 2.05, museum.doorZ + 8.6);
             _camGoalTarget.set(0, 1.85, museum.doorZ);
           } else if (currStage === 'tour') {
-            const sinY = Math.sin(coupleRig.rotation.y);
-            const cosY = Math.cos(coupleRig.rotation.y);
-            _camGoalPos.set(
-              coupleRig.position.x + sinY * 3.55 + cosY * 0.35,
-              2.12,
-              coupleRig.position.z + cosY * 3.55 - sinY * 0.35
-            );
-            _camGoalTarget.set(
-              coupleRig.position.x - sinY * (1.55 + walkSpeed * 0.75),
-              1.44,
-              coupleRig.position.z - cosY * (1.55 + walkSpeed * 0.75)
-            );
+            if (activeViewingStop) {
+              computeExhibitViewingPose(
+                activeViewingStop,
+                coupleRig.position,
+                museum.galleryZones,
+                _camGoalPos,
+                _camGoalTarget
+              );
+              let yDiff = coupleRig.rotation.y - rt.camFollowYaw;
+              while (yDiff > Math.PI) yDiff -= Math.PI * 2;
+              while (yDiff < -Math.PI) yDiff += Math.PI * 2;
+              rt.camFollowYaw += yDiff * (1 - Math.exp(-4.0 * dt));
+            } else {
+              let yDiff = coupleRig.rotation.y - rt.camFollowYaw;
+              while (yDiff > Math.PI) yDiff -= Math.PI * 2;
+              while (yDiff < -Math.PI) yDiff += Math.PI * 2;
+              rt.camFollowYaw += yDiff * (1 - Math.exp(-3.8 * dt));
+
+              const sinY = Math.sin(rt.camFollowYaw);
+              const cosY = Math.cos(rt.camFollowYaw);
+              _camGoalPos.set(
+                coupleRig.position.x + sinY * 2.95 + cosY * 0.42,
+                2.02,
+                coupleRig.position.z + cosY * 2.95 - sinY * 0.42
+              );
+              _camGoalTarget.set(
+                coupleRig.position.x - sinY * (1.55 + walkSpeed * 0.75),
+                1.42,
+                coupleRig.position.z - cosY * (1.55 + walkSpeed * 0.75)
+              );
+            }
           } else if (currStage === 'dance') {
             // Smoothly orbit between wide (4.05m) and intimate close (2.32m) shots
             rt.danceState.orbitAngle += dt * 0.24;
@@ -1745,6 +1908,12 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             );
             _camGoalPos.x = camWallSafe.x;
             _camGoalPos.z = camWallSafe.z;
+            pullCameraClearOfWalls(
+              coupleRig.position.x,
+              coupleRig.position.z,
+              _camGoalPos,
+              museum.obstacles
+            );
 
             if (
               _camGoalPos.z >= tb.minZ - 0.15 &&
@@ -1880,6 +2049,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       controls.removeEventListener('start', onControlStart);
+      controls.removeEventListener('end', onControlEnd);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
