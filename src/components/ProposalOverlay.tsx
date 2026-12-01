@@ -8,6 +8,7 @@ interface ProposalOverlayProps {
   language: LanguageCode;
   noCount: number;
   accepted: boolean;
+  allowClose?: boolean;
   onClickYes: () => void;
   onClickNo: () => void;
   onClose: () => void;
@@ -122,6 +123,7 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
   language,
   noCount,
   accepted,
+  allowClose = false,
   onClickYes,
   onClickNo,
   onClose,
@@ -154,14 +156,16 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
       aria-label={t.proposalQuestion}
     >
       <div className="relative w-full max-w-2xl bg-[#f5f2eb] border-[6px] border-[#1f1d1c] shadow-2xl px-6 py-10 sm:px-12 sm:py-14 text-center">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t.close}
-          className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full border border-stone-300 bg-white/90 hover:bg-white text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        {(allowClose || accepted) && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.close}
+            className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full border border-stone-300 bg-white/90 hover:bg-white text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
 
         <KawaiiCatHeartSvg celebrating={accepted} />
 

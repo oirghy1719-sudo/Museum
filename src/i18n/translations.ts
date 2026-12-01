@@ -96,6 +96,11 @@ export interface Translations {
   secretRoomBanner: (partnerName: string) => string;
   secretDoorLabel: string;
   backToGallery: string;
+  pauseTour: string;
+  continueTour: string;
+  replay: string;
+  danceAgain: string;
+  finalForeverHeadline: (yourName: string, partnerName: string) => string;
 }
 
 const EN: Translations = {
@@ -218,6 +223,11 @@ const EN: Translations = {
   secretRoomBanner: (partnerName) => `${partnerName}, you are my favorite person`,
   secretDoorLabel: 'Secret Golden Room',
   backToGallery: 'Return to Hall',
+  pauseTour: 'Pause tour',
+  continueTour: 'Continue tour',
+  replay: 'Replay',
+  danceAgain: 'Dance again',
+  finalForeverHeadline: (a, b) => `${a} & ${b}, forever starts now`,
 };
 
 const BN: Translations = {
@@ -340,6 +350,11 @@ const BN: Translations = {
   secretRoomBanner: (partnerName) => `${partnerName}, তুমিই আমার সবচেয়ে প্রিয় মানুষ`,
   secretDoorLabel: 'গোপন সোনালী কক্ষ',
   backToGallery: 'গ্যালারিতে ফিরুন',
+  pauseTour: 'ট্যুর থামান',
+  continueTour: 'ট্যুর চালিয়ে যান',
+  replay: 'আবার দেখুন',
+  danceAgain: 'আবার নাচুন',
+  finalForeverHeadline: (a, b) => `${a} ও ${b}, চিরকালের শুরু এখন`,
 };
 
 export function getTranslations(lang: LanguageCode): Translations {

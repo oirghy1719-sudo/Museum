@@ -126,7 +126,8 @@ export interface MuseumSceneHandles {
     heartOrigin: THREE.Vector3 | null,
     petalMode: PetalRainMode,
     couplePos: THREE.Vector3,
-    neonActive: boolean
+    neonActive: boolean,
+    danceActive?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -557,10 +558,8 @@ export function buildVideoMuseumScene(
     return 0;
   };
 
-  // Dance Center: clear open spot in the first gallery or center foyer-to-gallery vista
-  const danceGallery = galleryLayouts[0];
-  const danceCenter = new THREE.Vector3(0, 0, foyerMidZ - 0.6);
-  void danceGallery;
+  // Dance Center: right at the center of Proposal Hall on the circular marble dais
+  const danceCenter = new THREE.Vector3(0, 0.065, daisCenterZ);
 
   const obstacles: ObstacleBox[] = [];
   const addObstacle = (minX: number, maxX: number, minZ: number, maxZ: number) => {
@@ -1339,8 +1338,8 @@ export function buildVideoMuseumScene(
 
   let danceSpotLight: THREE.SpotLight | null = null;
   if (!isSoftwareGl) {
-    danceSpotLight = new THREE.SpotLight('#ffebd2', 0.0, 10.5, Math.PI * 0.24, 0.88, 1.4);
-    danceSpotLight.position.set(danceCenter.x, galleryWallHeight - 0.25, danceCenter.z);
+    danceSpotLight = new THREE.SpotLight('#ffe4c4', 0.0, 12.5, Math.PI * 0.24, 0.85, 1.35);
+    danceSpotLight.position.set(danceCenter.x, proposalCeilingHeight - 0.45, danceCenter.z);
     danceSpotLight.target.position.set(danceCenter.x, 0.85, danceCenter.z);
     scene.add(danceSpotLight);
     scene.add(danceSpotLight.target);
@@ -1895,6 +1894,86 @@ export function buildVideoMuseumScene(
   const dustPoints = new THREE.Points(dustGeo, dustMat);
   scene.add(dustPoints);
 
+  // Round warm floor glow & twinkling fairy lights around the ballroom dance dais
+  const danceGlowCanvas = document.createElement('canvas');
+  danceGlowCanvas.width = 256;
+  danceGlowCanvas.height = 256;
+  const dCtx = danceGlowCanvas.getContext('2d');
+  if (dCtx) {
+    const grad = dCtx.createRadialGradient(128, 128, 10, 128, 128, 126);
+    grad.addColorStop(0, 'rgba(255, 224, 178, 0.72)');
+    grad.addColorStop(0.45, 'rgba(246, 182, 200, 0.36)');
+    grad.addColorStop(0.78, 'rgba(220, 168, 92, 0.14)');
+    grad.addColorStop(1, 'rgba(220, 168, 92, 0)');
+    dCtx.fillStyle = grad;
+    dCtx.fillRect(0, 0, 256, 256);
+  }
+  const danceGlowTex = track(new THREE.CanvasTexture(danceGlowCanvas));
+  danceGlowTex.colorSpace = THREE.SRGBColorSpace;
+  const danceFloorGlowMat = track(
+    new THREE.MeshBasicMaterial({
+      map: danceGlowTex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const danceFloorGlow = new THREE.Mesh(
+    track(new THREE.CircleGeometry(2.15, 36)),
+    danceFloorGlowMat
+  );
+  danceFloorGlow.rotation.x = -Math.PI / 2;
+  danceFloorGlow.position.set(danceCenter.x, 0.072, danceCenter.z);
+  danceFloorGlow.visible = false;
+  scene.add(danceFloorGlow);
+
+  // 42 twinkling fairy lights drifting softly around the ballroom dance
+  const danceFairyCount = 42;
+  const fairyPos = new Float32Array(danceFairyCount * 3);
+  const fairyColors = new Float32Array(danceFairyCount * 3);
+  const fairyBaseAngle = new Float32Array(danceFairyCount);
+  const fairyRadius = new Float32Array(danceFairyCount);
+  const fairyBaseY = new Float32Array(danceFairyCount);
+  const fairyPhase = new Float32Array(danceFairyCount);
+  const fairyPalette = [
+    new THREE.Color('#ffe5b4'),
+    new THREE.Color('#ffb8cf'),
+    new THREE.Color('#fff5dd'),
+  ];
+  for (let i = 0; i < danceFairyCount; i++) {
+    const ang = (i / danceFairyCount) * Math.PI * 2 + (i % 3) * 0.21;
+    const rad = 1.65 + (i % 5) * 0.48;
+    const by = 0.65 + ((i * 0.618) % 1) * 3.1;
+    fairyBaseAngle[i] = ang;
+    fairyRadius[i] = rad;
+    fairyBaseY[i] = by;
+    fairyPhase[i] = i * 0.87;
+    fairyPos[i * 3] = danceCenter.x + Math.cos(ang) * rad;
+    fairyPos[i * 3 + 1] = by;
+    fairyPos[i * 3 + 2] = danceCenter.z + Math.sin(ang) * rad;
+    const c = fairyPalette[i % fairyPalette.length];
+    fairyColors[i * 3] = c.r;
+    fairyColors[i * 3 + 1] = c.g;
+    fairyColors[i * 3 + 2] = c.b;
+  }
+  const danceFairyGeo = track(new THREE.BufferGeometry());
+  danceFairyGeo.setAttribute('position', new THREE.BufferAttribute(fairyPos, 3));
+  danceFairyGeo.setAttribute('color', new THREE.BufferAttribute(fairyColors, 3));
+  const danceFairyMat = track(
+    new THREE.PointsMaterial({
+      size: 0.14,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const danceFairyPoints = new THREE.Points(danceFairyGeo, danceFairyMat);
+  danceFairyPoints.visible = false;
+  scene.add(danceFairyPoints);
+
   // ============================================================================
   // 10. GOLDEN SECRET DOOR & HIDDEN SECRET ROOM (East Wall of Entrance Hall)
   // ============================================================================
@@ -2415,13 +2494,46 @@ export function buildVideoMuseumScene(
     burstConfetti: (origin, count = 68) => {
       petalAndConfetti.burstConfetti(origin, count);
     },
-    updateParticles: (dt, elapsed, heartOrigin, petalMode, couplePos, neonActive) => {
+    updateParticles: (dt, elapsed, heartOrigin, petalMode, couplePos, neonActive, danceActive = false) => {
       if (starCeilingSystem) {
         starCeilingSystem.update(dt, elapsed, currentStarCeilings);
       }
 
       hangingOrnaments.update(elapsed);
       nameNeonSign.update(dt, elapsed, neonActive);
+
+      // Smooth dance floor glow & twinkling fairy lights
+      const glowTarget = danceActive ? 0.78 + Math.sin(elapsed * 2.1) * 0.1 : 0;
+      danceFloorGlowMat.opacity = THREE.MathUtils.damp(danceFloorGlowMat.opacity, glowTarget, 3.6, dt);
+      danceFloorGlow.visible = danceFloorGlowMat.opacity > 0.015;
+      if (danceFloorGlow.visible) {
+        const sPulse = 0.96 + Math.sin(elapsed * 1.8) * 0.04;
+        danceFloorGlow.scale.set(sPulse, sPulse, 1);
+      }
+
+      const fairyTargetOp = danceActive ? 0.88 : 0;
+      danceFairyMat.opacity = THREE.MathUtils.damp(danceFairyMat.opacity, fairyTargetOp, 3.2, dt);
+      danceFairyPoints.visible = danceFairyMat.opacity > 0.015;
+      if (danceFairyPoints.visible) {
+        const fPosAttr = danceFairyGeo.attributes.position as THREE.BufferAttribute;
+        const fColAttr = danceFairyGeo.attributes.color as THREE.BufferAttribute;
+        for (let i = 0; i < danceFairyCount; i++) {
+          const ang = fairyBaseAngle[i] + elapsed * (0.14 + (i % 3) * 0.04);
+          const rad = fairyRadius[i] + Math.sin(elapsed * 0.9 + fairyPhase[i]) * 0.14;
+          const fy = fairyBaseY[i] + Math.sin(elapsed * 1.15 + fairyPhase[i]) * 0.22;
+          fPosAttr.setXYZ(
+            i,
+            danceCenter.x + Math.cos(ang) * rad,
+            fy,
+            danceCenter.z + Math.sin(ang) * rad
+          );
+          const twinkle = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 3.8 + fairyPhase[i] * 2.1), 2);
+          const baseC = fairyPalette[i % fairyPalette.length];
+          fColAttr.setXYZ(i, baseC.r * twinkle, baseC.g * twinkle, baseC.b * twinkle);
+        }
+        fPosAttr.needsUpdate = true;
+        fColAttr.needsUpdate = true;
+      }
 
       // Gentle sunbeam dust drift
       const dustAttr = dustGeo.attributes.position as THREE.BufferAttribute;

@@ -9,6 +9,8 @@ import {
   Heart,
   Loader2,
   Music2,
+  Pause,
+  Play,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -80,8 +82,14 @@ function readRoute(): '/' | '/admin' {
   return window.location.pathname.startsWith('/admin') ? '/admin' : '/';
 }
 
+function readIsEditMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.hash.toLowerCase().includes('#edit');
+}
+
 export default function App() {
   const [route, setRoute] = useState<'/' | '/admin'>(() => readRoute());
+  const [isEditMode, setIsEditMode] = useState<boolean>(() => readIsEditMode());
   const [viewMode, setViewMode] = useState<ViewMode>('gallery');
   const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
 
@@ -117,6 +125,11 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [musicPaused, setMusicPaused] = useState(false);
   const [hudCollapsed, setHudCollapsed] = useState(false);
+  const [autoTourPaused, setAutoTourPaused] = useState(false);
+  const [activeCaption, setActiveCaption] = useState<{
+    index: number;
+    memory: MemoryRecord;
+  } | null>(null);
   const [tourRequest, setTourRequest] = useState<TourTargetRequest | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
@@ -148,27 +161,11 @@ export default function App() {
 
   const loveMeterPercent = useMemo(() => {
     if (memories.length === 0) {
-      return (
-        (loveMeter.danced ? 40 : 0) +
-        (loveMeter.customized ? 30 : 0) +
-        (loveMeter.proposed ? 30 : 0)
-      );
+      return stage === 'final' || loveMeter.danced || loveMeter.proposed ? 100 : 0;
     }
-    const framePts = (Math.min(visitedValidCount, memories.length) / memories.length) * 65;
-    const dancePts = loveMeter.danced ? 15 : 0;
-    const customPts = loveMeter.customized ? 10 : 0;
-    const proposePts = loveMeter.proposed ? 10 : 0;
-    const raw = framePts + dancePts + customPts + proposePts;
-    if (
-      visitedValidCount >= memories.length &&
-      loveMeter.danced &&
-      loveMeter.customized &&
-      loveMeter.proposed
-    ) {
-      return 100;
-    }
-    return Math.min(99, Math.round(raw));
-  }, [memories.length, visitedValidCount, loveMeter]);
+    const ratio = Math.min(visitedValidCount, memories.length) / memories.length;
+    return Math.min(100, Math.round(ratio * 100));
+  }, [memories.length, visitedValidCount, stage, loveMeter.danced, loveMeter.proposed]);
 
   const secretUnlocked = loveMeterPercent >= 100;
 
@@ -180,14 +177,16 @@ export default function App() {
     }
   }, [loveMeter]);
 
-  // Celebrate when Love Meter first reaches 100%
+  // Celebrate when Love Meter first reaches 100% (never block guided viewer flow with a toast)
   useEffect(() => {
     if (secretUnlocked && !loveMeter.unlockedCelebrated) {
       museumAudio.playKissSparkle();
       setLoveMeter((prev) => ({ ...prev, unlockedCelebrated: true }));
-      setSecretToast('unlocked');
+      if (isEditMode) {
+        setSecretToast('unlocked');
+      }
     }
-  }, [secretUnlocked, loveMeter.unlockedCelebrated]);
+  }, [secretUnlocked, loveMeter.unlockedCelebrated, isEditMode]);
 
   useEffect(() => {
     if (!secretToast) return;
@@ -281,13 +280,32 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [stage]);
 
-  // Client-side SPA route synchronization
+  // Kissing scene (~4.6s) -> automatically begins romantic Western ballroom dance
   useEffect(() => {
-    const onPopState = () => {
+    if (stage !== 'kissing') return;
+    const timer = window.setTimeout(() => {
+      setLoveMeter((prev) => (prev.danced ? prev : { ...prev, danced: true }));
+      setStage((curr) => (curr === 'kissing' ? 'dance' : curr));
+    }, 4600);
+    return () => clearTimeout(timer);
+  }, [stage]);
+
+  // Client-side SPA route & #edit hash synchronization
+  useEffect(() => {
+    const syncLocation = () => {
       setRoute(readRoute());
+      const edit = readIsEditMode();
+      setIsEditMode(edit);
+      if (!edit) {
+        setCustomizeOpen(false);
+      }
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', syncLocation);
+    window.addEventListener('hashchange', syncLocation);
+    return () => {
+      window.removeEventListener('popstate', syncLocation);
+      window.removeEventListener('hashchange', syncLocation);
+    };
   }, []);
 
   const navigate = useCallback((path: '/' | '/admin') => {
@@ -445,6 +463,8 @@ export default function App() {
     // Synchronously start YouTube playback inside the tap handler for mobile audio support
     ytPlayerRef.current?.startFromUserGesture();
     museumAudio.unlock();
+    setAutoTourPaused(false);
+    setActiveCaption(null);
     setIntroCurtainVisible(false);
     setIntroNonce((n) => n + 1);
     setStage('intro');
@@ -456,11 +476,13 @@ export default function App() {
 
   const handleFinishIntro = useCallback(() => {
     setIntroCurtainVisible(false);
+    setAutoTourPaused(false);
     setStage('tour');
   }, []);
 
   const handleSkipIntro = () => {
     setIntroCurtainVisible(false);
+    setAutoTourPaused(false);
     if (!muted) {
       museumAudio.playDoorChime();
     }
@@ -472,6 +494,8 @@ export default function App() {
     setCustomizeOpen(false);
     setViewMode('gallery');
     setActiveExhibit(-1);
+    setActiveCaption(null);
+    setAutoTourPaused(false);
     setIntroCurtainVisible(false);
     setIntroNonce((n) => n + 1);
     setStage('intro');
@@ -522,9 +546,41 @@ export default function App() {
     setStage('dance');
   };
 
+  const handlePauseAutoTourByUser = useCallback(() => {
+    setAutoTourPaused(true);
+  }, []);
+
   const handleStopDance = useCallback(() => {
     setStage((curr) => (curr === 'dance' ? 'tour' : curr));
   }, []);
+
+  const handleFinishDance = useCallback(() => {
+    setLoveMeter((prev) => (prev.danced ? prev : { ...prev, danced: true }));
+    setStage((curr) => (curr === 'dance' ? 'final' : curr));
+  }, []);
+
+  const handleDanceAgain = () => {
+    if (muted) {
+      setMuted(false);
+      museumAudio.setMuted(false);
+    }
+    if (musicPaused) {
+      ytPlayerRef.current?.resume();
+    }
+    setStage('dance');
+  };
+
+  const handleReplayFullExperience = () => {
+    setAccepted(false);
+    setNoCount(0);
+    setActiveExhibit(-1);
+    setActiveCaption(null);
+    setAutoTourPaused(false);
+    setLightboxIndex(null);
+    setIntroCurtainVisible(false);
+    setIntroNonce((n) => n + 1);
+    setStage('intro');
+  };
 
   const handleWalkToExhibit = (idx: number) => {
     setActiveExhibit(idx);
@@ -588,7 +644,7 @@ export default function App() {
   const handleCloseProposalModal = () => {
     if (accepted) {
       setStage('kiss_prompt');
-    } else {
+    } else if (isEditMode) {
       setStage('proposing');
     }
   };
@@ -599,13 +655,20 @@ export default function App() {
   };
 
   const handleDeclineKiss = () => {
-    setStage('accepted');
+    if (!isEditMode) {
+      setLoveMeter((prev) => (prev.danced ? prev : { ...prev, danced: true }));
+      setStage('dance');
+    } else {
+      setStage('accepted');
+    }
   };
 
   const handleReplay = () => {
     setAccepted(false);
     setNoCount(0);
     setActiveExhibit(-1);
+    setActiveCaption(null);
+    setAutoTourPaused(false);
     setLightboxIndex(null);
     setTourRequest({ type: 'reset', nonce: Date.now() });
     setStage('tour');
@@ -683,6 +746,7 @@ export default function App() {
         museumTitle={museumTitle}
         language={customization.language}
         isLoggedIn={Boolean(session?.user)}
+        isEditMode={isEditMode}
         muted={muted}
         onToggleMute={handleToggleMute}
         onNavigate={navigate}
@@ -785,8 +849,10 @@ export default function App() {
                 stage === 'yes_celebration' ||
                 stage === 'kiss_prompt' ||
                 stage === 'kissing' ||
-                stage === 'accepted'
+                stage === 'accepted' ||
+                stage === 'final'
               }
+              autoTourPaused={autoTourPaused}
               joystickVecRef={joystickVecRef}
               tourRequest={tourRequest}
               onSelectMemoryIndex={(idx) => {
@@ -799,6 +865,9 @@ export default function App() {
               onOpenProposalModal={handleOpenProposalModal}
               onIntroDoorOpen={handleIntroDoorOpen}
               onFinishIntro={handleFinishIntro}
+              onPauseAutoTourByUser={handlePauseAutoTourByUser}
+              onActiveFrameCaption={setActiveCaption}
+              onFinishDance={handleFinishDance}
               onStopDance={handleStopDance}
               onSelectDecor={setSelectedDecorId}
               onMoveDecor={handleMoveDecor}
@@ -806,16 +875,18 @@ export default function App() {
             />
           )}
 
-          {/* Love Meter Floating Widget (top-right during 3D exploration) */}
+          {/* Love Meter Floating Widget (top-right during 3D exploration, never blocks guided flow) */}
           {stage !== 'entrance' &&
             stage !== 'intro' &&
             stage !== 'memory_flash' &&
-            stage !== 'countdown' && (
+            stage !== 'countdown' &&
+            stage !== 'final' && (
               <LoveMeterWidget
                 language={customization.language}
                 progress={loveMeter}
                 percent={loveMeterPercent}
                 totalFrames={memories.length}
+                isEditMode={isEditMode}
                 onEnterSecretRoom={handleEnterSecretRoom}
               />
             )}
@@ -941,14 +1012,6 @@ export default function App() {
                     )}
                   </div>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setStage('countdown')}
-                  className="mt-6 px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#FAF6EF] text-xs font-medium cursor-pointer transition-colors"
-                >
-                  {t.skipIntro}
-                </button>
               </div>
             );
           })()}
@@ -986,7 +1049,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Stage 1: Walking Tour Controls (Virtual Joystick + Collapsible Bottom Dock) */}
+          {/* Stage 1: Walking Tour Controls (Virtual Joystick + Soft Photo Caption + Viewer/Edit Controls) */}
           {stage === 'tour' && (
             <>
               <VirtualJoystick
@@ -995,103 +1058,163 @@ export default function App() {
                 }}
               />
 
-              <div
-                className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(95vw,820px)] transition-transform duration-300 ${
-                  hudCollapsed ? 'translate-y-[calc(100%-32px)]' : 'translate-y-0'
-                }`}
-              >
-                <div className="flex justify-center mb-1.5">
+              {activeCaption && (
+                <div
+                  key={activeCaption.memory.id}
+                  className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-20 w-[min(92vw,520px)] px-4 transition-all duration-500 animate-memory-card ${
+                    isEditMode ? 'bottom-28 sm:bottom-28' : 'bottom-16 sm:bottom-20'
+                  }`}
+                >
+                  <div className="rounded-2xl bg-[#161517]/88 border border-[#d4a64a]/35 text-[#fbf8f3] px-5 py-3.5 shadow-2xl text-center">
+                    <p className="text-[10px] uppercase tracking-[0.2em] text-[#d9ae4e]">
+                      {String(activeCaption.index + 1).padStart(2, '0')} /{' '}
+                      {String(Math.max(memories.length, 1)).padStart(2, '0')}
+                      {activeCaption.memory.date ? ` · ${activeCaption.memory.date}` : ''}
+                    </p>
+                    <p className="mt-0.5 font-serif-display text-xl sm:text-2xl font-semibold leading-snug">
+                      {activeCaption.memory.title}
+                    </p>
+                    {activeCaption.memory.caption && (
+                      <p className="mt-1 text-xs sm:text-sm text-[#dcd3c7] leading-relaxed">
+                        {activeCaption.memory.caption}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {!isEditMode ? (
+                <div className="pointer-events-none fixed inset-x-0 bottom-5 z-20 flex justify-center px-4">
                   <button
                     type="button"
-                    onClick={() => setHudCollapsed((v) => !v)}
-                    className="px-3 py-1 rounded-md bg-[#161517]/88 text-stone-200 hover:text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-sm"
+                    onClick={() => setAutoTourPaused((p) => !p)}
+                    className="pointer-events-auto px-4 py-2 rounded-full bg-[#161517]/90 hover:bg-[#262326] border border-white/15 text-[#FAF6EF] text-xs font-medium shadow-xl inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    {hudCollapsed ? (
+                    {autoTourPaused ? (
                       <>
-                        <ChevronUp className="w-3.5 h-3.5" />
-                        {t.showControls}
+                        <Play className="w-3.5 h-3.5 text-[#d4a64a] fill-[#d4a64a]" />
+                        <span>{t.continueTour}</span>
                       </>
                     ) : (
                       <>
-                        <ChevronDown className="w-3.5 h-3.5" />
-                        {t.hideControls}
+                        <Pause className="w-3.5 h-3.5 text-[#d4a64a]" />
+                        <span>{t.pauseTour}</span>
                       </>
                     )}
                   </button>
                 </div>
-
-                <div className="rounded-xl bg-[#161517]/92 border border-white/10 text-white px-4 py-3 shadow-xl">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {memories.map((mem, idx) => (
-                        <button
-                          key={mem.id}
-                          type="button"
-                          onClick={() => handleWalkToExhibit(idx)}
-                          className={`px-2.5 py-1.5 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
-                            activeExhibit === idx
-                              ? 'bg-[#c83b5c] text-white'
-                              : 'bg-white/10 text-stone-200 hover:bg-white/20'
-                          }`}
-                        >
-                          {String(idx + 1).padStart(2, '0')}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {memories.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleNextStop}
-                          className="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          {activeExhibit < memories.length - 1
-                            ? t.nextMemory
-                            : t.walkToEnd}
-                        </button>
+              ) : (
+                <div
+                  className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(95vw,820px)] transition-transform duration-300 ${
+                    hudCollapsed ? 'translate-y-[calc(100%-32px)]' : 'translate-y-0'
+                  }`}
+                >
+                  <div className="flex justify-center mb-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setHudCollapsed((v) => !v)}
+                      className="px-3 py-1 rounded-md bg-[#161517]/88 text-stone-200 hover:text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-sm"
+                    >
+                      {hudCollapsed ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          {t.showControls}
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          {t.hideControls}
+                        </>
                       )}
-
-                      <button
-                        type="button"
-                        onClick={handleStartDance}
-                        className="px-3 py-1.5 rounded-md bg-[#d4a64a]/90 hover:bg-[#c5963a] text-[#181617] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Music2 className="w-3.5 h-3.5" />
-                        <span>{t.dance}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomizeFeedback(null);
-                          setCustomizeOpen(true);
-                        }}
-                        className="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>{t.customize}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleGoToSurprise}
-                        className="px-3.5 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Heart className="w-3.5 h-3.5" />
-                        <span>{t.surprise}</span>
-                      </button>
-                    </div>
+                    </button>
                   </div>
 
-                  <p className="mt-2 text-[11px] text-stone-400">{t.controlsHint}</p>
+                  <div className="rounded-xl bg-[#161517]/92 border border-white/10 text-white px-4 py-3 shadow-xl">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {memories.map((mem, idx) => (
+                          <button
+                            key={mem.id}
+                            type="button"
+                            onClick={() => handleWalkToExhibit(idx)}
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
+                              activeExhibit === idx
+                                ? 'bg-[#c83b5c] text-white'
+                                : 'bg-white/10 text-stone-200 hover:bg-white/20'
+                            }`}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAutoTourPaused((p) => !p)}
+                          className="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {autoTourPaused ? (
+                            <Play className="w-3.5 h-3.5 text-[#d4a64a]" />
+                          ) : (
+                            <Pause className="w-3.5 h-3.5 text-[#d4a64a]" />
+                          )}
+                          <span>{autoTourPaused ? t.continueTour : t.pauseTour}</span>
+                        </button>
+
+                        {memories.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleNextStop}
+                            className="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {activeExhibit < memories.length - 1
+                              ? t.nextMemory
+                              : t.walkToEnd}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleStartDance}
+                          className="px-3 py-1.5 rounded-md bg-[#d4a64a]/90 hover:bg-[#c5963a] text-[#181617] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Music2 className="w-3.5 h-3.5" />
+                          <span>{t.dance}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomizeFeedback(null);
+                            setCustomizeOpen(true);
+                          }}
+                          className="px-3 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>{t.customize}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleGoToSurprise}
+                          className="px-3.5 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Heart className="w-3.5 h-3.5" />
+                          <span>{t.surprise}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="mt-2 text-[11px] text-stone-400">{t.controlsHint}</p>
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           )}
 
-          {/* Feature 2: DANCE MOMENT STOP BAR */}
-          {stage === 'dance' && (
+          {/* Feature 2: DANCE MOMENT STOP BAR (Edit mode only; viewer mode flows cleanly to Final screen) */}
+          {stage === 'dance' && isEditMode && (
             <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center px-4">
               <div className="pointer-events-auto rounded-full bg-[#161517]/92 border border-white/15 text-white pl-5 pr-2 py-2 shadow-xl flex items-center gap-3">
                 <span className="text-xs sm:text-sm text-stone-200 whitespace-nowrap">
@@ -1167,20 +1290,18 @@ export default function App() {
             </div>
           )}
 
-          {/* Stage 5: Slow-motion Kiss Orbit Finale Controls */}
-          {(stage === 'accepted' || stage === 'kissing') && (
+          {/* Stage 5: Slow-motion Kiss Orbit (Edit mode quick controls) */}
+          {stage === 'accepted' && isEditMode && (
             <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center px-4">
               <div className="pointer-events-auto rounded-xl bg-[#161517]/92 border border-white/10 text-white px-4 py-2.5 shadow-xl flex flex-wrap items-center justify-center gap-2.5">
-                {stage === 'accepted' && (
-                  <button
-                    type="button"
-                    onClick={handleAcceptKiss}
-                    className="px-4 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Heart className="w-3.5 h-3.5" />
-                    {t.kissPartner(yourName)}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleAcceptKiss}
+                  className="px-4 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Heart className="w-3.5 h-3.5" />
+                  {t.kissPartner(yourName)}
+                </button>
                 <button
                   type="button"
                   onClick={handleReplay}
@@ -1201,6 +1322,36 @@ export default function App() {
             </div>
           )}
 
+          {/* Stage 6: Final Screen after Romantic Ballroom Dance */}
+          {stage === 'final' && (
+            <div className="fixed inset-0 z-30 bg-[#0d0b0c]/84 flex flex-col items-center justify-center px-6 text-center animate-memory-card">
+              <p className="text-xs tracking-[0.22em] uppercase text-[#c9aa6e]">
+                {museumTitle}
+              </p>
+              <h2 className="mt-3 max-w-2xl font-serif-display text-3xl sm:text-5xl font-semibold text-[#fbf7ef] leading-snug">
+                {t.finalForeverHeadline(yourName, partnerName)}
+              </h2>
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleReplayFullExperience}
+                  className="px-5 py-2.5 rounded-full bg-white/12 hover:bg-white/22 border border-white/20 text-[#FAF6EF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t.replay}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDanceAgain}
+                  className="px-5 py-2.5 rounded-full bg-[#c83b5c] hover:bg-[#b12e4e] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Music2 className="w-3.5 h-3.5" />
+                  <span>{t.danceAgain}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Interactive Proposal Wall Modal */}
           {stage === 'proposal_modal' && (
             <ProposalOverlay
@@ -1208,33 +1359,36 @@ export default function App() {
               language={customization.language}
               noCount={noCount}
               accepted={accepted}
+              allowClose={isEditMode}
               onClickYes={handleProposalYes}
               onClickNo={handleProposalNo}
               onClose={handleCloseProposalModal}
             />
           )}
 
-          {/* Customize Panel (General / Decorate / Outfits) */}
-          <CustomizePanel
-            open={customizeOpen}
-            customization={customization}
-            selectedDecorId={selectedDecorId}
-            isLoggedIn={Boolean(session?.user)}
-            muted={muted}
-            musicPaused={musicPaused}
-            savingToSupabase={savingCustomize}
-            saveFeedback={customizeFeedback}
-            onClose={() => setCustomizeOpen(false)}
-            onChange={handleUpdateCustomization}
-            onToggleMute={handleToggleMute}
-            onTogglePauseMusic={handleTogglePauseMusic}
-            onAddDecor={handleAddDecor}
-            onSelectDecor={setSelectedDecorId}
-            onRotateDecor={handleRotateDecor}
-            onDeleteDecor={handleDeleteDecor}
-            onReplayIntro={handleReplayIntro}
-            onSaveToSupabase={() => void handleSaveCustomizeToSupabase()}
-          />
+          {/* Customize Panel (General / Decorate / Outfits — #edit mode only) */}
+          {isEditMode && (
+            <CustomizePanel
+              open={customizeOpen}
+              customization={customization}
+              selectedDecorId={selectedDecorId}
+              isLoggedIn={Boolean(session?.user)}
+              muted={muted}
+              musicPaused={musicPaused}
+              savingToSupabase={savingCustomize}
+              saveFeedback={customizeFeedback}
+              onClose={() => setCustomizeOpen(false)}
+              onChange={handleUpdateCustomization}
+              onToggleMute={handleToggleMute}
+              onTogglePauseMusic={handleTogglePauseMusic}
+              onAddDecor={handleAddDecor}
+              onSelectDecor={setSelectedDecorId}
+              onRotateDecor={handleRotateDecor}
+              onDeleteDecor={handleDeleteDecor}
+              onReplayIntro={handleReplayIntro}
+              onSaveToSupabase={() => void handleSaveCustomizeToSupabase()}
+            />
+          )}
         </div>
       )}
 

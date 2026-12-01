@@ -9,6 +9,7 @@ interface HeaderProps {
   museumTitle: string;
   language: LanguageCode;
   isLoggedIn: boolean;
+  isEditMode: boolean;
   muted: boolean;
   onToggleMute: () => void;
   onNavigate: (path: '/' | '/admin') => void;
@@ -22,6 +23,7 @@ export const Header: React.FC<HeaderProps> = ({
   museumTitle,
   language,
   isLoggedIn,
+  isEditMode,
   muted,
   onToggleMute,
   onNavigate,
@@ -58,50 +60,52 @@ export const Header: React.FC<HeaderProps> = ({
         <a
           href="/"
           onClick={handleNavMuseum}
-          className="font-serif-display text-xl sm:text-2xl font-semibold tracking-wide text-[#FAF6EF] whitespace-nowrap shrink-0 truncate max-w-[160px] sm:max-w-[240px]"
+          className="font-serif-display text-xl sm:text-2xl font-semibold tracking-wide text-[#FAF6EF] whitespace-nowrap shrink-0 truncate max-w-[180px] sm:max-w-[260px]"
         >
           {museumTitle || 'Our Museum'}
         </a>
 
-        {/* Zone 2: Clean Text Nav */}
-        <nav
-          aria-label="Primary navigation"
-          className="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-medium text-[#BDB4A7]"
-        >
-          <a
-            href="/"
-            onClick={handleNavMuseum}
-            className={`py-1 whitespace-nowrap shrink-0 transition-colors duration-150 border-b ${
-              route === '/' && viewMode === 'gallery'
-                ? 'text-white border-[#c83b5c]'
-                : 'border-transparent hover:text-white'
-            }`}
+        {/* Zone 2: Clean Text Nav (shown only in #edit mode or /admin so viewer mode remains clean) */}
+        {(isEditMode || route === '/admin') && (
+          <nav
+            aria-label="Primary navigation"
+            className="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-medium text-[#BDB4A7]"
           >
-            {t.navMuseum}
-          </a>
-          <a
-            href="/#timeline"
-            onClick={handleNavTimeline}
-            className={`py-1 whitespace-nowrap shrink-0 transition-colors duration-150 border-b ${
-              route === '/' && viewMode === 'timeline'
-                ? 'text-white border-[#c83b5c]'
-                : 'border-transparent hover:text-white'
-            }`}
-          >
-            {t.navTimeline}
-          </a>
-          <a
-            href="/admin"
-            onClick={handleNavAdmin}
-            className={`py-1 whitespace-nowrap shrink-0 transition-colors duration-150 border-b ${
-              route === '/admin'
-                ? 'text-white border-[#c83b5c]'
-                : 'border-transparent hover:text-white'
-            }`}
-          >
-            {t.navAdmin}
-          </a>
-        </nav>
+            <a
+              href="/"
+              onClick={handleNavMuseum}
+              className={`py-1 whitespace-nowrap shrink-0 transition-colors duration-150 border-b ${
+                route === '/' && viewMode === 'gallery'
+                  ? 'text-white border-[#c83b5c]'
+                  : 'border-transparent hover:text-white'
+              }`}
+            >
+              {t.navMuseum}
+            </a>
+            <a
+              href="/#timeline"
+              onClick={handleNavTimeline}
+              className={`py-1 whitespace-nowrap shrink-0 transition-colors duration-150 border-b ${
+                route === '/' && viewMode === 'timeline'
+                  ? 'text-white border-[#c83b5c]'
+                  : 'border-transparent hover:text-white'
+              }`}
+            >
+              {t.navTimeline}
+            </a>
+            <a
+              href="/admin"
+              onClick={handleNavAdmin}
+              className={`py-1 whitespace-nowrap shrink-0 transition-colors duration-150 border-b ${
+                route === '/admin'
+                  ? 'text-white border-[#c83b5c]'
+                  : 'border-transparent hover:text-white'
+              }`}
+            >
+              {t.navAdmin}
+            </a>
+          </nav>
+        )}
 
         {/* Zone 3: Single Primary Action */}
         <div className="shrink-0">

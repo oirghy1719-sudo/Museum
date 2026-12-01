@@ -14,7 +14,8 @@ export type AvatarStage =
   | 'yes_celebration'
   | 'accepted'
   | 'kiss_prompt'
-  | 'kissing';
+  | 'kissing'
+  | 'final';
 
 export interface ArticulatedAvatar {
   root: THREE.Group;
@@ -561,7 +562,8 @@ export function updateCoupleAnimation(
   elapsed: number,
   walkSpeed: number,
   stage: AvatarStage,
-  danceReachedCenter = false
+  danceReachedCenter = false,
+  danceTime = 0
 ): void {
   const rate = 1 - Math.exp(-8 * dt);
   const idleBreath = Math.sin(elapsed * 2.1) * 0.012;
@@ -686,22 +688,23 @@ export function updateCoupleAnimation(
     return;
   }
 
-  if (stage === 'accepted' || stage === 'kiss_prompt') {
-    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.45, rate);
-    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0.1, rate);
+  if (stage === 'accepted' || stage === 'kiss_prompt' || stage === 'final') {
+    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.42, rate);
+    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0.08, rate);
     theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, -Math.PI * 0.45, rate);
 
-    luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.45, rate);
-    luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0.1, rate);
+    luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.42, rate);
+    luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0.08, rate);
     luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, Math.PI * 0.45, rate);
 
     [theo, luna].forEach((av) => {
       av.bodyPivot.position.y = THREE.MathUtils.lerp(av.bodyPivot.position.y, idleBreath, rate);
+      av.bodyPivot.rotation.x = THREE.MathUtils.lerp(av.bodyPivot.rotation.x, 0, rate);
       av.bodyPivot.rotation.z = THREE.MathUtils.lerp(av.bodyPivot.rotation.z, 0, rate);
       av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(av.leftLegPivot.rotation.x, 0, rate);
       av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(av.rightLegPivot.rotation.x, 0, rate);
-      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(av.leftArmPivot.rotation.x, 0.15, rate);
-      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(av.rightArmPivot.rotation.x, 0.15, rate);
+      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(av.leftArmPivot.rotation.x, 0.18, rate);
+      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(av.rightArmPivot.rotation.x, 0.18, rate);
       av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(av.leftArmPivot.rotation.z, 0, rate);
       av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(av.rightArmPivot.rotation.z, 0, rate);
       av.headGroup.rotation.x = THREE.MathUtils.lerp(av.headGroup.rotation.x, 0, rate);
@@ -709,67 +712,132 @@ export function updateCoupleAnimation(
     return;
   }
 
-  // Smooth blend between Idle/Walk and Romantic Waltz Dance
+  // Smooth blend between Hand-Holding Walk and 4-Phase Western Ballroom Couple Dance
   const d = theo.danceBlend;
-  const waltzPhase = elapsed * 1.45;
-  const waltzStep = Math.sin(waltzPhase) * 0.24;
-  const waltzRise = (Math.sin(waltzPhase * 2) * 0.5 + 0.5) * 0.032;
-  const waltzSway = Math.sin(waltzPhase) * 0.06;
+  const smoothStep01 = (t: number) => {
+    const c = THREE.MathUtils.clamp(t, 0, 1);
+    return c * c * (3 - 2 * c);
+  };
 
-  // Root positions: close side-by-side holding hands (-0.205 / +0.205) blending to facing each other during waltz
-  const targetTheoX = THREE.MathUtils.lerp(-0.205, -0.23, d);
-  const targetLunaX = THREE.MathUtils.lerp(0.205, 0.23, d);
+  // Phase timings over 27s cycle:
+  // 0..10.5s: Classic ballroom hold + waltz box step & sway
+  // 10.5..17.0s: Underarm twirl (2 graceful turns under his raised left arm)
+  // 17.0..22.0s: Waltz box step & sway
+  // 22.0..27.0s: Romantic dip & graceful recovery
+  const tLoop = danceTime % 27.5;
+  const twirlBlend =
+    tLoop >= 10.5 && tLoop <= 17.0
+      ? Math.sin(smoothStep01((tLoop - 10.5) / 6.5) * Math.PI)
+      : 0;
+  const twirlFrac =
+    tLoop >= 11.2 && tLoop <= 16.3
+      ? smoothStep01((tLoop - 11.2) / 5.1)
+      : tLoop > 16.3
+        ? 1
+        : 0;
+
+  let dipBlend = 0;
+  if (tLoop >= 22.0 && tLoop < 23.4) {
+    dipBlend = smoothStep01((tLoop - 22.0) / 1.4);
+  } else if (tLoop >= 23.4 && tLoop < 25.4) {
+    dipBlend = 1;
+  } else if (tLoop >= 25.4 && tLoop <= 27.0) {
+    dipBlend = 1 - smoothStep01((tLoop - 25.4) / 1.6);
+  }
+
+  const waltzPhase = danceTime * 1.55;
+  const waltzStep = Math.sin(waltzPhase) * 0.25 * (1 - dipBlend * 0.85);
+  const waltzRise =
+    (Math.sin(waltzPhase * 2) * 0.5 + 0.5) * 0.036 * (1 - dipBlend);
+  const waltzSway = Math.sin(waltzPhase) * 0.075 * (1 - dipBlend);
+
+  // Ballroom hold positioning (offset slightly in Z for natural shoulder-to-shoulder frame)
+  const holdTheoX = -0.23 - twirlBlend * 0.11 + dipBlend * 0.04;
+  const holdLunaX = 0.23 + twirlBlend * 0.14 - dipBlend * 0.03;
+  const holdTheoZ = -0.025;
+  const holdLunaZ = 0.025 + Math.sin(twirlFrac * Math.PI * 2) * 0.08 * twirlBlend;
+
+  const targetTheoX = THREE.MathUtils.lerp(-0.205, holdTheoX, d);
+  const targetLunaX = THREE.MathUtils.lerp(0.205, holdLunaX, d);
+  const targetTheoZ = THREE.MathUtils.lerp(0, holdTheoZ, d);
+  const targetLunaZ = THREE.MathUtils.lerp(0, holdLunaZ, d);
+
+  const lunaTwirlYaw =
+    tLoop >= 11.2 && tLoop <= 16.3 ? twirlFrac * Math.PI * 4 : 0;
   const targetTheoYaw = THREE.MathUtils.lerp(0, -Math.PI * 0.5, d);
-  const targetLunaYaw = THREE.MathUtils.lerp(0, Math.PI * 0.5, d);
+  const targetLunaYaw = THREE.MathUtils.lerp(0, Math.PI * 0.5 + lunaTwirlYaw, d);
 
   theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, targetTheoX, rate);
-  theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0, rate);
+  theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, targetTheoZ, rate);
   theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, targetTheoYaw, rate);
 
   luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, targetLunaX, rate);
-  luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0, rate);
-  luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, targetLunaYaw, rate);
+  luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, targetLunaZ, rate);
+  luna.root.rotation.y =
+    twirlBlend > 0.05 && d > 0.7
+      ? targetLunaYaw
+      : THREE.MathUtils.lerp(luna.root.rotation.y, Math.PI * 0.5 * d, rate);
 
   const cycle = elapsed * 7.4;
-  // Synchronized shared swing of the joined center hands
   const joinedSwing = Math.sin(cycle) * 0.22;
 
   [theo, luna].forEach((av, idx) => {
     av.walkBlend = THREE.MathUtils.damp(av.walkBlend, walkSpeed, 6.5, dt);
     const b = av.walkBlend * (1 - d);
-    // Equal-pace leg stride so the couple walks in perfect lockstep
     const legSwing = Math.sin(cycle) * 0.45 * b;
     const walkBob = Math.abs(Math.sin(cycle)) * 0.03 * b + idleBreath * (1 - b);
 
-    const stepDir = idx === 0 ? legSwing : legSwing;
     const waltzLeg = idx === 0 ? waltzStep : -waltzStep;
     const swayDir = idx === 0 ? waltzSway : -waltzSway;
 
-    av.bodyPivot.position.y = THREE.MathUtils.lerp(walkBob, waltzRise, d);
+    // Romantic Dip torso & leg adjustments (+rotation.x leans +Y torso backward toward +Z)
+    const dipBodyY = idx === 0 ? -0.11 * dipBlend : -0.17 * dipBlend;
+    const dipLeanX = idx === 0 ? -0.22 * dipBlend : 0.56 * dipBlend;
+    const dipHeadX = idx === 0 ? -0.1 * dipBlend : -0.18 * dipBlend;
+
+    av.bodyPivot.position.y = THREE.MathUtils.lerp(walkBob, waltzRise + dipBodyY, d);
+    av.bodyPivot.rotation.x = THREE.MathUtils.lerp(0, dipLeanX, d);
     av.bodyPivot.rotation.z = THREE.MathUtils.lerp(0, swayDir, d);
-    av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(stepDir, waltzLeg, d);
-    av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(-stepDir, -waltzLeg, d);
+
+    const dipLeftLeg = idx === 0 ? 0.36 * dipBlend : 0.48 * dipBlend;
+    const dipRightLeg = idx === 0 ? -0.28 * dipBlend : -0.12 * dipBlend;
+    av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(legSwing, waltzLeg + dipLeftLeg, d);
+    av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(-legSwing, -waltzLeg + dipRightLeg, d);
 
     const idleHead = Math.sin(elapsed * 1.6 + idx * 0.6) * 0.022 * (1 - b * 0.5);
-    const danceHead = Math.sin(waltzPhase * 0.5 + idx) * 0.05;
+    const danceHead = Math.sin(waltzPhase * 0.5 + idx) * 0.045 + dipHeadX;
     av.headGroup.rotation.x = THREE.MathUtils.lerp(idleHead, danceHead, d);
 
     if (!av.isRightPartner) {
-      // Partner 1 right hand links inward to x=0, swings in exact sync with Partner 2's left hand
+      // Boy: walking linked right hand; ballroom hold (left hand extended holding her right, right hand on her waist)
       const walkRightX = 0.14 + joinedSwing * b;
       const walkLeftX = -legSwing * 0.55;
-      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, 0.92 + waltzSway * 0.4, d);
-      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0.24, 0.28, d);
-      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, 0.78 - waltzSway * 0.3, d);
-      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(0, -0.34, d);
+
+      // During twirl, his left arm raises high to form the twirl arch; during dip, both arms cradle her
+      const ballRightX = 0.88 + waltzSway * 0.3 + dipBlend * 0.28;
+      const ballRightZ = 0.28 - dipBlend * 0.08;
+      const ballLeftX = 0.82 - waltzSway * 0.25 + twirlBlend * 1.65 + dipBlend * 0.24;
+      const ballLeftZ = -0.38 - twirlBlend * 0.15 + dipBlend * 0.14;
+
+      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, ballRightX, d);
+      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0.24, ballRightZ, d);
+      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, ballLeftX, d);
+      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(0, ballLeftZ, d);
     } else {
-      // Partner 2 left hand links inward to x=0, swinging identically with Partner 1's right hand
+      // Girl: walking linked left hand; ballroom hold (left hand on his shoulder, right hand held in his left)
       const walkLeftX = 0.14 + joinedSwing * b;
       const walkRightX = legSwing * 0.55;
-      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, 0.92 - waltzSway * 0.4, d);
-      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(-0.24, -0.28, d);
-      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, 0.82 + waltzSway * 0.3, d);
-      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0, 0.34, d);
+
+      // During twirl, her right arm reaches overhead to his raised hand & left arm flares slightly; during dip, right arm sweeps gracefully
+      const ballLeftX = 0.96 - waltzSway * 0.25 - twirlBlend * 0.45 + dipBlend * 0.22;
+      const ballLeftZ = -0.26 - twirlBlend * 0.28;
+      const ballRightX = 0.84 + waltzSway * 0.25 + twirlBlend * 1.62 - dipBlend * 0.35;
+      const ballRightZ = 0.38 - twirlBlend * 0.16 + dipBlend * 0.38;
+
+      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, ballLeftX, d);
+      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(-0.24, ballLeftZ, d);
+      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, ballRightX, d);
+      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0, ballRightZ, d);
     }
   });
 }

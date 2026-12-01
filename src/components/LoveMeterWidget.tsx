@@ -8,6 +8,7 @@ interface LoveMeterWidgetProps {
   progress: LoveMeterProgress;
   percent: number;
   totalFrames: number;
+  isEditMode?: boolean;
   onEnterSecretRoom: () => void;
 }
 
@@ -16,6 +17,7 @@ export const LoveMeterWidget: React.FC<LoveMeterWidgetProps> = ({
   progress,
   percent,
   totalFrames,
+  isEditMode = false,
   onEnterSecretRoom,
 }) => {
   const [open, setOpen] = useState(false);
@@ -65,7 +67,7 @@ export const LoveMeterWidget: React.FC<LoveMeterWidgetProps> = ({
         </svg>
 
         {unlocked && (
-          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#d4a64a] text-[#181617] flex items-center justify-center shadow-xs">
+          <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#d4a64a] text-[#181617] flex items-center justify-center shadow-xs animate-pulse">
             <Sparkles className="w-2.5 h-2.5" />
           </span>
         )}
@@ -123,47 +125,51 @@ export const LoveMeterWidget: React.FC<LoveMeterWidgetProps> = ({
               </li>
             )}
 
-            <li className="flex items-center gap-2 text-[#4A433C]">
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                  progress.danced
-                    ? 'bg-[#c83b5c] text-white'
-                    : 'bg-[#EAE2D6] text-transparent'
-                }`}
-              >
-                <Check className="w-2.5 h-2.5" />
-              </span>
-              <span>{t.loveMeterDance}</span>
-            </li>
+            {isEditMode && (
+              <>
+                <li className="flex items-center gap-2 text-[#4A433C]">
+                  <span
+                    className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
+                      progress.danced
+                        ? 'bg-[#c83b5c] text-white'
+                        : 'bg-[#EAE2D6] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                  </span>
+                  <span>{t.loveMeterDance}</span>
+                </li>
 
-            <li className="flex items-center gap-2 text-[#4A433C]">
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                  progress.customized
-                    ? 'bg-[#c83b5c] text-white'
-                    : 'bg-[#EAE2D6] text-transparent'
-                }`}
-              >
-                <Check className="w-2.5 h-2.5" />
-              </span>
-              <span>{t.loveMeterCustomize}</span>
-            </li>
+                <li className="flex items-center gap-2 text-[#4A433C]">
+                  <span
+                    className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
+                      progress.customized
+                        ? 'bg-[#c83b5c] text-white'
+                        : 'bg-[#EAE2D6] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                  </span>
+                  <span>{t.loveMeterCustomize}</span>
+                </li>
 
-            <li className="flex items-center gap-2 text-[#4A433C]">
-              <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                  progress.proposed
-                    ? 'bg-[#c83b5c] text-white'
-                    : 'bg-[#EAE2D6] text-transparent'
-                }`}
-              >
-                <Check className="w-2.5 h-2.5" />
-              </span>
-              <span>{t.loveMeterSurprise}</span>
-            </li>
+                <li className="flex items-center gap-2 text-[#4A433C]">
+                  <span
+                    className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
+                      progress.proposed
+                        ? 'bg-[#c83b5c] text-white'
+                        : 'bg-[#EAE2D6] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                  </span>
+                  <span>{t.loveMeterSurprise}</span>
+                </li>
+              </>
+            )}
           </ul>
 
-          {unlocked && (
+          {unlocked && isEditMode && (
             <div className="mt-3 pt-3 border-t border-[#EAE2D6] space-y-2">
               <p className="text-[11px] font-semibold text-[#9a7221] flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />

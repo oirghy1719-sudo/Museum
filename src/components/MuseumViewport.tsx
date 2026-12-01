@@ -35,6 +35,7 @@ interface MuseumViewportProps {
   accepted: boolean;
   secretUnlocked: boolean;
   neonActive: boolean;
+  autoTourPaused: boolean;
   joystickVecRef: React.MutableRefObject<{ x: number; y: number }>;
   tourRequest: TourTargetRequest | null;
   onSelectMemoryIndex: (index: number) => void;
@@ -44,6 +45,9 @@ interface MuseumViewportProps {
   onOpenProposalModal: () => void;
   onIntroDoorOpen: () => void;
   onFinishIntro: () => void;
+  onPauseAutoTourByUser: () => void;
+  onActiveFrameCaption: (caption: { index: number; memory: MemoryRecord } | null) => void;
+  onFinishDance: () => void;
   onStopDance: () => void;
   onSelectDecor: (id: string | null) => void;
   onMoveDecor: (id: string, x: number, z: number) => void;
@@ -168,6 +172,69 @@ function clampInsideMuseumXZ(
   };
 }
 
+interface TourWaypoint {
+  x: number;
+  z: number;
+}
+
+function buildGuidedWaypoints(
+  fromPos: THREE.Vector3,
+  toPos: THREE.Vector3,
+  galleryZones: Array<{ zMin: number; zMax: number }>
+): TourWaypoint[] {
+  const pts: TourWaypoint[] = [];
+  const archZs: number[] = [];
+  for (let i = 0; i < galleryZones.length; i++) {
+    archZs.push(galleryZones[i].zMax);
+  }
+  if (galleryZones.length > 0) {
+    archZs.push(galleryZones[galleryZones.length - 1].zMin);
+  }
+
+  const goingNorth = toPos.z < fromPos.z;
+  const crossedArchs = archZs
+    .filter((az) =>
+      goingNorth ? fromPos.z > az + 0.15 && toPos.z < az - 0.15 : fromPos.z < az - 0.15 && toPos.z > az + 0.15
+    )
+    .sort((a, b) => (goingNorth ? b - a : a - b));
+
+  const sideSign = toPos.x >= 0 ? 1 : -1;
+  const archLaneX = sideSign * 1.45;
+
+  if (crossedArchs.length > 0) {
+    crossedArchs.forEach((az) => {
+      if (goingNorth) {
+        pts.push({ x: archLaneX, z: az + 0.8 });
+        pts.push({ x: archLaneX, z: az - 0.8 });
+      } else {
+        pts.push({ x: archLaneX, z: az - 0.8 });
+        pts.push({ x: archLaneX, z: az + 0.8 });
+      }
+    });
+  } else {
+    // Check if crossing from left aisle to right aisle inside a gallery that has a center bench
+    for (const gz of galleryZones) {
+      if (
+        fromPos.z <= gz.zMax &&
+        fromPos.z >= gz.zMin &&
+        toPos.z <= gz.zMax &&
+        toPos.z >= gz.zMin &&
+        Math.abs(fromPos.x) > 0.65 &&
+        Math.abs(toPos.x) > 0.65 &&
+        Math.sign(fromPos.x) !== Math.sign(toPos.x)
+      ) {
+        const zMid = (gz.zMin + gz.zMax) / 2;
+        const detourZ = toPos.z >= zMid ? gz.zMax - 0.9 : gz.zMin + 0.9;
+        pts.push({ x: 0, z: detourZ });
+        break;
+      }
+    }
+  }
+
+  pts.push({ x: toPos.x, z: toPos.z });
+  return pts;
+}
+
 export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   customization,
   memories,
@@ -178,6 +245,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   accepted,
   secretUnlocked,
   neonActive,
+  autoTourPaused,
   joystickVecRef,
   tourRequest,
   onSelectMemoryIndex,
@@ -187,6 +255,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   onOpenProposalModal,
   onIntroDoorOpen,
   onFinishIntro,
+  onPauseAutoTourByUser,
+  onActiveFrameCaption,
+  onFinishDance,
   onStopDance,
   onSelectDecor,
   onMoveDecor,
@@ -203,7 +274,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   const selectedDecorRef = useRef<string | null>(selectedDecorId);
   const secretUnlockedRef = useRef<boolean>(secretUnlocked);
   const neonActiveRef = useRef<boolean>(neonActive);
+  const autoTourPausedRef = useRef<boolean>(autoTourPaused);
+  const prevAutoTourPausedRef = useRef<boolean>(autoTourPaused);
   const visitedFrameSentRef = useRef<Set<string>>(new Set());
+  const lastCaptionIdxRef = useRef<number | null>(null);
   const callbacksRef = useRef({
     onSelectMemoryIndex,
     onVisitFrame,
@@ -212,6 +286,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     onOpenProposalModal,
     onIntroDoorOpen,
     onFinishIntro,
+    onPauseAutoTourByUser,
+    onActiveFrameCaption,
+    onFinishDance,
     onStopDance,
     onSelectDecor,
     onMoveDecor,
@@ -224,6 +301,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   selectedDecorRef.current = selectedDecorId;
   secretUnlockedRef.current = secretUnlocked;
   neonActiveRef.current = neonActive;
+  autoTourPausedRef.current = autoTourPaused;
   callbacksRef.current = {
     onSelectMemoryIndex,
     onVisitFrame,
@@ -232,6 +310,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     onOpenProposalModal,
     onIntroDoorOpen,
     onFinishIntro,
+    onPauseAutoTourByUser,
+    onActiveFrameCaption,
+    onFinishDance,
     onStopDance,
     onSelectDecor,
     onMoveDecor,
@@ -262,10 +343,17 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       doorFired: boolean;
       finished: boolean;
     };
+    autoTour: {
+      phase: 'walking' | 'viewing' | 'to_proposal' | 'done';
+      stopIndex: number;
+      viewTimer: number;
+      waypoints: TourWaypoint[];
+    };
     danceState: {
       reachedCenter: boolean;
       orbitAngle: number;
       waltzTime: number;
+      finished: boolean;
     };
     yesSlowMo: {
       elapsed: number;
@@ -352,19 +440,19 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     void rt.museum.syncDecorItems(customization.decorItems, selectedDecorId);
   }, [customization.decorItems, selectedDecorId]);
 
-  // Replay Intro trigger
+  // Replay Intro trigger (couple starts outside doors and walks in hand-in-hand)
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
     if (stage === 'intro') {
-      const startPos = rt.museum.entranceStartPos;
       const dZ = rt.museum.doorZ;
+      const outsidePos = new THREE.Vector3(0, 0, dZ + 2.05);
       rt.introState = { elapsed: 0, doorFired: false, finished: false };
-      rt.coupleRig.position.copy(startPos);
+      rt.coupleRig.position.copy(outsidePos);
       rt.coupleRig.rotation.y = 0;
-      savedCouplePos.current.copy(startPos);
+      savedCouplePos.current.copy(outsidePos);
       savedCoupleYaw.current = 0;
-      rt.camera.position.set(0, 2.05, dZ + 8.2);
+      rt.camera.position.set(0, 2.05, dZ + 8.6);
       rt.controls.target.set(0, 1.9, dZ);
       rt.museum.leftDoorPivot.rotation.y = 0;
       rt.museum.rightDoorPivot.rotation.y = 0;
@@ -374,6 +462,42 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     }
   }, [introNonce, stage]);
 
+  // Resume guided auto-tour cleanly from couple's current position when "Continue tour" is tapped
+  useEffect(() => {
+    const wasPaused = prevAutoTourPausedRef.current;
+    prevAutoTourPausedRef.current = autoTourPaused;
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    if (wasPaused && !autoTourPaused && stage === 'tour') {
+      rt.autoCameraActive = true;
+      rt.flight.active = false;
+      const stops = rt.museum.exhibitStops;
+      const idx = rt.autoTour.stopIndex;
+      if (idx < stops.length) {
+        rt.autoTour.phase = 'walking';
+        rt.autoTour.viewTimer = 0;
+        rt.autoTour.waypoints = buildGuidedWaypoints(
+          rt.coupleRig.position,
+          stops[idx].walkPos,
+          rt.museum.galleryZones
+        );
+      } else {
+        rt.autoTour.phase = 'to_proposal';
+        const tb = rt.museum.tunnelBounds;
+        const pPos = rt.museum.proposalPosition;
+        rt.autoTour.waypoints = [
+          ...buildGuidedWaypoints(
+            rt.coupleRig.position,
+            new THREE.Vector3(0, 0, tb.maxZ + 0.65),
+            rt.museum.galleryZones
+          ),
+          { x: 0, z: pPos.z + 1.1 },
+          { x: pPos.x, z: pPos.z },
+        ];
+      }
+    }
+  }, [autoTourPaused, stage]);
+
   // Smooth eased camera flights & heart/confetti burst on stage changes
   useEffect(() => {
     const rt = runtimeRef.current;
@@ -381,10 +505,14 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     if (stage === 'memory_flash') {
       rt.museum.loadAllGalleryPhotos();
     }
+    if (stage !== 'tour' && lastCaptionIdxRef.current !== null) {
+      lastCaptionIdxRef.current = null;
+      callbacksRef.current.onActiveFrameCaption(null);
+    }
     if (stage === 'yes_celebration' || stage === 'accepted' || stage === 'kissing') {
       const pPos = rt.museum.proposalPosition;
       rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.85, pPos.z), 50);
-      if (stage === 'yes_celebration') {
+      if (stage === 'yes_celebration' || stage === 'kissing') {
         rt.museum.burstConfetti(new THREE.Vector3(pPos.x, 0.25, pPos.z), 70);
       }
     }
@@ -398,6 +526,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           reachedCenter: false,
           orbitAngle: 0,
           waltzTime: 0,
+          finished: false,
         };
         rt.flight.active = false;
       } else if (stage === 'memory_flash' || stage === 'countdown') {
@@ -433,8 +562,33 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           fromTarget: rt.controls.target.clone(),
           toTarget: new THREE.Vector3(0, 1.55, pPos.z - 2.2),
         };
-      } else if (stage === 'tour' && rt.prevStage === 'intro') {
+      } else if (stage === 'tour' && (rt.prevStage === 'intro' || rt.prevStage === 'entrance')) {
         rt.proposalTriggered = false;
+        const stops = rt.museum.exhibitStops;
+        if (rt.prevStage === 'entrance') {
+          rt.coupleRig.position.copy(rt.museum.entranceStartPos);
+          rt.coupleRig.rotation.y = 0;
+        }
+        if (stops.length > 0) {
+          rt.autoTour = {
+            phase: 'walking',
+            stopIndex: 0,
+            viewTimer: 0,
+            waypoints: buildGuidedWaypoints(
+              rt.coupleRig.position,
+              stops[0].walkPos,
+              rt.museum.galleryZones
+            ),
+          };
+        } else {
+          const pPos = rt.museum.proposalPosition;
+          rt.autoTour = {
+            phase: 'to_proposal',
+            stopIndex: 0,
+            viewTimer: 0,
+            waypoints: [{ x: pPos.x, z: pPos.z }],
+          };
+        }
         rt.flight = {
           active: true,
           elapsed: 0,
@@ -452,20 +606,19 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             rt.coupleRig.position.z - 1.5
           ),
         };
-      } else if (stage === 'tour' && rt.prevStage === 'entrance') {
-        rt.proposalTriggered = false;
-        const startPos = rt.museum.entranceStartPos;
+      } else if (stage === 'kissing') {
+        rt.kissOrbitAngle = 0;
+      } else if (stage === 'final') {
+        const pPos = rt.museum.proposalPosition;
         rt.flight = {
           active: true,
           elapsed: 0,
           duration: 1.35,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(0.45, 2.22, startPos.z + 3.7),
+          toPos: new THREE.Vector3(0, 1.74, pPos.z + 3.45),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(0, 1.45, startPos.z - 1.5),
+          toTarget: new THREE.Vector3(0, 1.42, pPos.z - 0.8),
         };
-      } else if (stage === 'kissing') {
-        rt.kissOrbitAngle = 0;
       }
       rt.prevStage = stage;
     }
@@ -487,6 +640,14 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         rt.coupleRig.rotation.y = stop.walkYaw;
         savedCouplePos.current.copy(stop.walkPos);
         savedCoupleYaw.current = stop.walkYaw;
+        rt.autoTour = {
+          phase: 'viewing',
+          stopIndex: tourRequest.index,
+          viewTimer: 0,
+          waypoints: [],
+        };
+        lastCaptionIdxRef.current = stop.index;
+        callbacksRef.current.onActiveFrameCaption({ index: stop.index, memory: stop.memory });
 
         const sinY = Math.sin(stop.walkYaw);
         const cosY = Math.cos(stop.walkYaw);
@@ -537,6 +698,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       rt.coupleRig.position.copy(pPos);
       rt.coupleRig.rotation.y = 0;
       rt.proposalTriggered = true;
+      rt.autoTour.phase = 'done';
       rt.flight = {
         active: true,
         elapsed: 0,
@@ -554,6 +716,16 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       savedCoupleYaw.current = 0;
       rt.proposalTriggered = false;
       rt.flight.active = false;
+      const stops = rt.museum.exhibitStops;
+      rt.autoTour = {
+        phase: stops.length > 0 ? 'walking' : 'to_proposal',
+        stopIndex: 0,
+        viewTimer: 0,
+        waypoints:
+          stops.length > 0
+            ? buildGuidedWaypoints(startPos, stops[0].walkPos, rt.museum.galleryZones)
+            : [{ x: rt.museum.proposalPosition.x, z: rt.museum.proposalPosition.z }],
+      };
     }
   }, [tourRequest]);
 
@@ -720,10 +892,28 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         doorFired: false,
         finished: false,
       },
+      autoTour: {
+        phase: (museum.exhibitStops.length > 0 ? 'walking' : 'to_proposal') as
+          | 'walking'
+          | 'viewing'
+          | 'to_proposal'
+          | 'done',
+        stopIndex: 0,
+        viewTimer: 0,
+        waypoints:
+          museum.exhibitStops.length > 0
+            ? buildGuidedWaypoints(
+                museum.entranceStartPos,
+                museum.exhibitStops[0].walkPos,
+                museum.galleryZones
+              )
+            : [{ x: museum.proposalPosition.x, z: museum.proposalPosition.z }],
+      },
       danceState: {
         reachedCenter: false,
         orbitAngle: 0,
         waltzTime: 0,
+        finished: false,
       },
       yesSlowMo: {
         elapsed: 0,
@@ -925,13 +1115,14 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const rawDt = Math.min(clock.getDelta(), 0.05);
+      const wallDt = Math.min(clock.getDelta(), 0.25);
+      const rawDt = Math.min(wallDt, 0.08);
       const currStage = stageRef.current;
 
       // 6. SLOW MOTION ON YES: 30% speed for ~2.6s, then smoothly returns to 100% by 3.45s
       let timeScale = 1.0;
       if (currStage === 'yes_celebration') {
-        rt.yesSlowMo.elapsed += rawDt;
+        rt.yesSlowMo.elapsed += wallDt;
         const eYes = rt.yesSlowMo.elapsed;
         if (eYes < 2.6) {
           timeScale = 0.3;
@@ -942,13 +1133,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       }
 
       const dt = rawDt * timeScale;
-      simElapsed += dt;
+      const timerDt = wallDt * timeScale;
+      simElapsed += timerDt;
       const elapsed = simElapsed;
       const b = museum.walkableBounds;
 
-      // 1. CINEMATIC INTRO (~4.7s door swing + smooth glide inside)
+      // 1. CINEMATIC INTRO (~5.1s door swing + warm light + couple walks inside hand-in-hand)
+      let introWalkSpeed = 0;
       if (currStage === 'intro') {
-        rt.introState.elapsed += dt;
+        rt.introState.elapsed += timerDt;
         const tIntro = rt.introState.elapsed;
 
         if (!rt.introState.doorFired) {
@@ -956,25 +1149,38 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           callbacksRef.current.onIntroDoorOpen();
         }
 
-        // Doors slowly swing open immediately (0s -> 2.6s)
-        const doorT = THREE.MathUtils.clamp(tIntro / 2.6, 0, 1);
+        // Doors slowly swing open immediately (0s -> 2.35s)
+        const doorT = THREE.MathUtils.clamp(tIntro / 2.35, 0, 1);
         const doorEase = easeInOutCubic(doorT);
         const openAngle = doorEase * 1.56;
         museum.leftDoorPivot.rotation.y = -openAngle;
         museum.rightDoorPivot.rotation.y = openAngle;
 
         // Warm light spills out as doors open
-        museum.introSpillLight.intensity = doorEase * 1.65;
+        museum.introSpillLight.intensity = doorEase * 1.75;
 
-        // Camera smoothly glides through open doorway inside to couple's starting spot (0.65s -> 4.65s)
-        const glideT = THREE.MathUtils.clamp((tIntro - 0.65) / 4.0, 0, 1);
-        const glideEase = easeInOutCubic(glideT);
+        // Couple walks inside together through open doorway (1.0s -> 5.0s)
+        const walkT = THREE.MathUtils.clamp((tIntro - 1.0) / 4.0, 0, 1);
+        const walkEase = easeInOutCubic(walkT);
         const dZ = museum.doorZ;
         const sZ = museum.entranceStartPos.z;
+        const outsideZ = dZ + 2.05;
+        coupleRig.position.x = 0;
+        coupleRig.position.z = THREE.MathUtils.lerp(outsideZ, sZ, walkEase);
+        coupleRig.rotation.y = 0;
+        if (walkT > 0.02 && walkT < 0.98) {
+          introWalkSpeed = 0.78;
+        }
+        savedCouplePos.current.copy(coupleRig.position);
+        savedCoupleYaw.current = 0;
+
+        // Camera glides behind and above them as they enter the museum
+        const glideT = THREE.MathUtils.clamp((tIntro - 0.85) / 4.15, 0, 1);
+        const glideEase = easeInOutCubic(glideT);
         _camGoalPos.set(
           THREE.MathUtils.lerp(0, 0.45, glideEase),
           THREE.MathUtils.lerp(2.05, 2.18, glideEase),
-          THREE.MathUtils.lerp(dZ + 8.2, sZ + 3.7, glideEase)
+          THREE.MathUtils.lerp(dZ + 8.6, sZ + 3.7, glideEase)
         );
         _camGoalTarget.set(
           0,
@@ -984,7 +1190,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         camera.position.copy(_camGoalPos);
         controls.target.copy(_camGoalTarget);
 
-        if (!rt.introState.finished && tIntro >= 4.7) {
+        if (!rt.introState.finished && tIntro >= 5.1) {
           rt.introState.finished = true;
           callbacksRef.current.onFinishIntro();
         }
@@ -1013,17 +1219,17 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
       // Dance Spotlight intensity fade
       if (museum.danceSpotLight) {
-        const targetSpot = currStage === 'dance' ? 1.45 : 0;
+        const targetSpot = currStage === 'dance' ? 2.15 : 0;
         museum.danceSpotLight.intensity = THREE.MathUtils.damp(
           museum.danceSpotLight.intensity,
           targetSpot,
-          3.5,
+          3.2,
           dt
         );
       }
 
-      // 2. MOVEMENT & DANCE CHOREOGRAPHY
-      let walkSpeed = 0;
+      // 2. MOVEMENT, GUIDED AUTO-TOUR & BALLROOM DANCE CHOREOGRAPHY
+      let walkSpeed = introWalkSpeed;
       if (currStage === 'tour') {
         let inX = joystickVecRef.current.x;
         let inZ = joystickVecRef.current.y;
@@ -1040,42 +1246,214 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         if (len > 0.05) {
           rt.autoCameraActive = true;
           rt.flight.active = false;
+          if (!autoTourPausedRef.current) {
+            callbacksRef.current.onPauseAutoTourByUser();
+          }
         }
 
-        const speed = 3.5;
-        const accelLambda = len > 0.05 ? 7.5 : 10.5;
-        vel.x = THREE.MathUtils.damp(vel.x, inX * speed, accelLambda, dt);
-        vel.y = THREE.MathUtils.damp(vel.y, inZ * speed, accelLambda, dt);
+        if (!autoTourPausedRef.current && len <= 0.05) {
+          // GUIDED AUTO-TOUR: couple holds hands and walks room-by-room in album order
+          const stops = museum.exhibitStops;
+          const at = rt.autoTour;
 
-        const mag = vel.length();
-        if (mag > 0.03) {
-          const clamped = clampInsideMuseumXZ(
-            coupleRig.position.x,
-            coupleRig.position.x + vel.x * dt,
-            coupleRig.position.z + vel.y * dt,
-            b,
-            museum.secretRoomBounds,
-            secretUnlockedRef.current
-          );
-          const resolved = resolveObstaclesXZ(
-            clamped.x,
-            clamped.z,
-            museum.obstacles,
-            0.46,
-            false
-          );
-          coupleRig.position.x = resolved.x;
-          coupleRig.position.z = resolved.z;
+          if (at.phase === 'walking' && at.stopIndex < stops.length) {
+            if (lastCaptionIdxRef.current !== null) {
+              lastCaptionIdxRef.current = null;
+              callbacksRef.current.onActiveFrameCaption(null);
+            }
+            const targetStop = stops[at.stopIndex];
+            museum.loadGalleryPhotos(targetStop.galleryIndex);
+            museum.loadGalleryPhotos(targetStop.galleryIndex + 1);
 
-          const targetYaw = Math.atan2(-vel.x, -vel.y);
-          let diff = targetYaw - coupleRig.rotation.y;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          coupleRig.rotation.y += diff * (1 - Math.exp(-9.5 * dt));
+            if (at.waypoints.length === 0) {
+              at.waypoints = buildGuidedWaypoints(
+                coupleRig.position,
+                targetStop.walkPos,
+                museum.galleryZones
+              );
+            }
+            const wp = at.waypoints[0];
+            const dx = wp.x - coupleRig.position.x;
+            const dz = wp.z - coupleRig.position.z;
+            const dist = Math.hypot(dx, dz);
 
-          walkSpeed = THREE.MathUtils.clamp(mag / speed, 0, 1);
-          savedCouplePos.current.copy(coupleRig.position);
-          savedCoupleYaw.current = coupleRig.rotation.y;
+            if (dist > 0.16) {
+              const autoSpeed = 2.45;
+              const step = Math.min(dist, autoSpeed * Math.min(timerDt, 0.18));
+              const nextX = coupleRig.position.x + (dx / dist) * step;
+              const nextZ = coupleRig.position.z + (dz / dist) * step;
+              const clamped = clampInsideMuseumXZ(
+                coupleRig.position.x,
+                nextX,
+                nextZ,
+                b,
+                museum.secretRoomBounds,
+                secretUnlockedRef.current
+              );
+              const resolved = resolveObstaclesXZ(
+                clamped.x,
+                clamped.z,
+                museum.obstacles,
+                0.42,
+                false
+              );
+              coupleRig.position.x = resolved.x;
+              coupleRig.position.z = resolved.z;
+
+              const targetYaw = Math.atan2(-dx, -dz);
+              let diff = targetYaw - coupleRig.rotation.y;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              coupleRig.rotation.y += diff * (1 - Math.exp(-7.5 * dt));
+
+              walkSpeed = 0.76;
+              savedCouplePos.current.copy(coupleRig.position);
+              savedCoupleYaw.current = coupleRig.rotation.y;
+            } else {
+              at.waypoints.shift();
+              if (at.waypoints.length === 0) {
+                at.phase = 'viewing';
+                at.viewTimer = 0;
+                if (!visitedFrameSentRef.current.has(targetStop.memory.id)) {
+                  visitedFrameSentRef.current.add(targetStop.memory.id);
+                  callbacksRef.current.onVisitFrame(targetStop.memory.id);
+                }
+                lastCaptionIdxRef.current = targetStop.index;
+                callbacksRef.current.onActiveFrameCaption({
+                  index: targetStop.index,
+                  memory: targetStop.memory,
+                });
+              }
+            }
+          } else if (at.phase === 'viewing' && at.stopIndex < stops.length) {
+            const currentStop = stops[at.stopIndex];
+            let diff = currentStop.walkYaw - coupleRig.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            coupleRig.rotation.y += diff * (1 - Math.exp(-6.5 * dt));
+            savedCoupleYaw.current = coupleRig.rotation.y;
+
+            at.viewTimer += timerDt;
+            if (at.viewTimer >= 3.85) {
+              if (lastCaptionIdxRef.current !== null) {
+                lastCaptionIdxRef.current = null;
+                callbacksRef.current.onActiveFrameCaption(null);
+              }
+              at.stopIndex += 1;
+              if (at.stopIndex < stops.length) {
+                const nextStop = stops[at.stopIndex];
+                at.phase = 'walking';
+                at.waypoints = buildGuidedWaypoints(
+                  coupleRig.position,
+                  nextStop.walkPos,
+                  museum.galleryZones
+                );
+                museum.loadGalleryPhotos(nextStop.galleryIndex);
+              } else {
+                at.phase = 'to_proposal';
+                const tb = museum.tunnelBounds;
+                const pPos = museum.proposalPosition;
+                at.waypoints = [
+                  ...buildGuidedWaypoints(
+                    coupleRig.position,
+                    new THREE.Vector3(0, 0, tb.maxZ + 0.65),
+                    museum.galleryZones
+                  ),
+                  { x: 0, z: pPos.z + 1.2 },
+                  { x: pPos.x, z: pPos.z },
+                ];
+              }
+            }
+          } else if (at.phase === 'to_proposal') {
+            if (lastCaptionIdxRef.current !== null) {
+              lastCaptionIdxRef.current = null;
+              callbacksRef.current.onActiveFrameCaption(null);
+            }
+            if (at.waypoints.length === 0) {
+              const pPos = museum.proposalPosition;
+              at.waypoints = [{ x: pPos.x, z: pPos.z }];
+            }
+            const wp = at.waypoints[0];
+            const dx = wp.x - coupleRig.position.x;
+            const dz = wp.z - coupleRig.position.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 0.2) {
+              const step = Math.min(dist, 2.55 * Math.min(timerDt, 0.18));
+              const nextX = coupleRig.position.x + (dx / dist) * step;
+              const nextZ = coupleRig.position.z + (dz / dist) * step;
+              const clamped = clampInsideMuseumXZ(
+                coupleRig.position.x,
+                nextX,
+                nextZ,
+                b,
+                museum.secretRoomBounds,
+                secretUnlockedRef.current
+              );
+              const resolved = resolveObstaclesXZ(
+                clamped.x,
+                clamped.z,
+                museum.obstacles,
+                0.42,
+                false
+              );
+              coupleRig.position.x = resolved.x;
+              coupleRig.position.z = resolved.z;
+
+              const targetYaw = Math.atan2(-dx, -dz);
+              let diff = targetYaw - coupleRig.rotation.y;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              coupleRig.rotation.y += diff * (1 - Math.exp(-7.5 * dt));
+
+              walkSpeed = 0.78;
+              savedCouplePos.current.copy(coupleRig.position);
+              savedCoupleYaw.current = coupleRig.rotation.y;
+            } else {
+              at.waypoints.shift();
+              if (at.waypoints.length === 0 && !rt.proposalTriggered) {
+                at.phase = 'done';
+                rt.proposalTriggered = true;
+                callbacksRef.current.onReachProposalZone();
+              }
+            }
+          }
+        } else {
+          // MANUAL JOYSTICK / KEYBOARD WALKING
+          const speed = 3.5;
+          const accelLambda = len > 0.05 ? 7.5 : 10.5;
+          vel.x = THREE.MathUtils.damp(vel.x, inX * speed, accelLambda, dt);
+          vel.y = THREE.MathUtils.damp(vel.y, inZ * speed, accelLambda, dt);
+
+          const mag = vel.length();
+          if (mag > 0.03) {
+            const clamped = clampInsideMuseumXZ(
+              coupleRig.position.x,
+              coupleRig.position.x + vel.x * dt,
+              coupleRig.position.z + vel.y * dt,
+              b,
+              museum.secretRoomBounds,
+              secretUnlockedRef.current
+            );
+            const resolved = resolveObstaclesXZ(
+              clamped.x,
+              clamped.z,
+              museum.obstacles,
+              0.46,
+              false
+            );
+            coupleRig.position.x = resolved.x;
+            coupleRig.position.z = resolved.z;
+
+            const targetYaw = Math.atan2(-vel.x, -vel.y);
+            let diff = targetYaw - coupleRig.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            coupleRig.rotation.y += diff * (1 - Math.exp(-9.5 * dt));
+
+            walkSpeed = THREE.MathUtils.clamp(mag / speed, 0, 1);
+            savedCouplePos.current.copy(coupleRig.position);
+            savedCoupleYaw.current = coupleRig.rotation.y;
+          }
         }
 
         // Lazy-load gallery photos when couple approaches or enters each themed gallery
@@ -1096,7 +1474,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           callbacksRef.current.onReachProposalZone();
         }
 
-        // Frame Proximity Heartbeat, Pulse Glow, Vibration & Love Meter Tracking
+        // Frame Proximity Heartbeat, Pulse Glow, Soft Caption & Love Meter Tracking
         let nearestIdx: number | null = null;
         let nearestId: string | null = null;
         let nearestDist = Infinity;
@@ -1112,8 +1490,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           }
         }
 
-        if (nearestIdx !== null && nearestId && nearestDist < 2.35) {
-          const prox = THREE.MathUtils.clamp(1 - (nearestDist - 0.9) / 1.45, 0.25, 1);
+        if (nearestIdx !== null && nearestId && nearestDist < 2.85) {
+          const prox = THREE.MathUtils.clamp(1 - (nearestDist - 1.0) / 1.85, 0.25, 1);
           const pulse =
             0.52 + 0.48 * Math.pow(Math.max(0, Math.sin(elapsed * Math.PI * 1.15)), 2);
           museum.setActiveProximityFrame(nearestIdx, pulse * prox);
@@ -1123,11 +1501,19 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             callbacksRef.current.onVisitFrame(nearestId);
           }
 
+          if (autoTourPausedRef.current && lastCaptionIdxRef.current !== nearestIdx) {
+            const mem = memoriesRef.current[nearestIdx];
+            if (mem) {
+              lastCaptionIdxRef.current = nearestIdx;
+              callbacksRef.current.onActiveFrameCaption({ index: nearestIdx, memory: mem });
+            }
+          }
+
           heartbeatTimer += dt;
           if (heartbeatTimer >= 0.95) {
             heartbeatTimer = 0;
             if (!customRef.current.effectsMuted) {
-              museumAudio.playHeartbeat(0.28 + prox * 0.52, false);
+              museumAudio.playHeartbeat(0.26 + prox * 0.48, false);
               try {
                 if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
                   navigator.vibrate([22, 85, 30]);
@@ -1140,6 +1526,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         } else {
           heartbeatTimer = 0.95;
           museum.setActiveProximityFrame(null, 0);
+          if (autoTourPausedRef.current && lastCaptionIdxRef.current !== null) {
+            lastCaptionIdxRef.current = null;
+            callbacksRef.current.onActiveFrameCaption(null);
+          }
         }
       } else if (currStage === 'dance') {
         const dc = museum.danceCenter;
@@ -1148,7 +1538,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           const dz = dc.z - coupleRig.position.z;
           const dist = Math.hypot(dx, dz);
           if (dist > 0.16) {
-            const step = Math.min(dist, 2.75 * dt);
+            const step = Math.min(dist, 2.75 * Math.min(timerDt, 0.18));
             coupleRig.position.x += (dx / dist) * step;
             coupleRig.position.z += (dz / dist) * step;
             const targetYaw = Math.atan2(-dx, -dz);
@@ -1161,14 +1551,22 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             rt.danceState.reachedCenter = true;
           }
         } else {
-          // Graceful waltz box circle & slow turn
-          rt.danceState.waltzTime += dt;
+          // Graceful waltz box step travel & turn across the marble dais (~27s)
+          rt.danceState.waltzTime += timerDt;
           const wt = rt.danceState.waltzTime;
-          const goalX = dc.x + Math.sin(wt * 0.72) * 0.42;
-          const goalZ = dc.z + Math.cos(wt * 0.72) * 0.42;
+          const boxRadius = wt >= 21.8 ? Math.max(0.08, 0.46 * (1 - (wt - 21.8) / 4.5)) : 0.46;
+          const goalX = dc.x + Math.sin(wt * 0.68) * boxRadius;
+          const goalZ = dc.z + Math.cos(wt * 0.68) * boxRadius;
           coupleRig.position.x = THREE.MathUtils.damp(coupleRig.position.x, goalX, 4, dt);
           coupleRig.position.z = THREE.MathUtils.damp(coupleRig.position.z, goalZ, 4, dt);
-          coupleRig.rotation.y += dt * 0.42;
+          // Slow turn except during the dip moment
+          const turnRate = wt >= 22.0 && wt <= 26.2 ? 0.08 : 0.36;
+          coupleRig.rotation.y += timerDt * turnRate;
+
+          if (!rt.danceState.finished && wt >= 27.0) {
+            rt.danceState.finished = true;
+            callbacksRef.current.onFinishDance();
+          }
         }
         savedCouplePos.current.copy(coupleRig.position);
         savedCoupleYaw.current = coupleRig.rotation.y;
@@ -1194,10 +1592,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         elapsed,
         walkSpeed,
         currStage,
-        rt.danceState.reachedCenter
+        rt.danceState.reachedCenter,
+        rt.danceState.waltzTime
       );
 
-      // 3. FLOATING HEARTS + 150-CAP ROSE PETAL RAIN + YES CONFETTI + HANGING SWAY + NEON SIGN
+      // 3. FLOATING HEARTS + 150-CAP ROSE PETAL RAIN + YES CONFETTI + HANGING SWAY + NEON SIGN + DANCE FAIRY LIGHTS
       const tb = museum.tunnelBounds;
       const inTunnel =
         coupleRig.position.z >= tb.minZ - 0.6 &&
@@ -1218,6 +1617,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         currStage === 'accepted' ||
         currStage === 'kiss_prompt' ||
         currStage === 'kissing' ||
+        currStage === 'final' ||
         (currStage === 'dance' && rt.danceState.reachedCenter)
       ) {
         petalMode = 'light';
@@ -1228,6 +1628,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       const heartOrigin =
         currStage === 'yes_celebration' ||
         currStage === 'kissing' ||
+        currStage === 'final' ||
         (currStage === 'dance' && rt.danceState.reachedCenter)
           ? _vecA.set(coupleRig.position.x, 0.35, coupleRig.position.z)
           : null;
@@ -1238,7 +1639,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         heartOrigin,
         petalMode,
         coupleRig.position,
-        neonActiveRef.current
+        neonActiveRef.current,
+        currStage === 'dance'
       );
 
       // 4. CAMERA DAMPING & WALL-CLAMPED FOLLOW
@@ -1253,15 +1655,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         } else if (rt.autoCameraActive) {
           const pZ = museum.proposalPosition.z;
           if (currStage === 'entrance') {
-            _camGoalPos.set(0, 2.05, museum.doorZ + 8.2);
+            _camGoalPos.set(0, 2.05, museum.doorZ + 8.6);
             _camGoalTarget.set(0, 1.85, museum.doorZ);
           } else if (currStage === 'tour') {
             const sinY = Math.sin(coupleRig.rotation.y);
             const cosY = Math.cos(coupleRig.rotation.y);
             _camGoalPos.set(
-              coupleRig.position.x + sinY * 3.65 + cosY * 0.35,
-              2.15,
-              coupleRig.position.z + cosY * 3.65 - sinY * 0.35
+              coupleRig.position.x + sinY * 3.55 + cosY * 0.35,
+              2.12,
+              coupleRig.position.z + cosY * 3.55 - sinY * 0.35
             );
             _camGoalTarget.set(
               coupleRig.position.x - sinY * (1.55 + walkSpeed * 0.75),
@@ -1269,14 +1671,18 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               coupleRig.position.z - cosY * (1.55 + walkSpeed * 0.75)
             );
           } else if (currStage === 'dance') {
-            rt.danceState.orbitAngle += dt * 0.26;
-            const radius = 3.2;
+            // Smoothly orbit between wide (4.05m) and intimate close (2.32m) shots
+            rt.danceState.orbitAngle += dt * 0.24;
+            const shotMix = 0.5 - 0.5 * Math.cos(rt.danceState.waltzTime * 0.45);
+            const shotEase = easeInOutCubic(shotMix);
+            const radius = THREE.MathUtils.lerp(4.05, 2.32, shotEase);
+            const camY = THREE.MathUtils.lerp(1.94, 1.48, shotEase);
             _camGoalPos.set(
               coupleRig.position.x + Math.sin(rt.danceState.orbitAngle) * radius,
-              1.68,
+              camY,
               coupleRig.position.z + Math.cos(rt.danceState.orbitAngle) * radius
             );
-            _camGoalTarget.set(coupleRig.position.x, 1.25, coupleRig.position.z);
+            _camGoalTarget.set(coupleRig.position.x, 1.24, coupleRig.position.z);
           } else if (currStage === 'ring_closeup') {
             if (theo.ringTarget) {
               theo.ringTarget.getWorldPosition(_vecA);
@@ -1295,7 +1701,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             _camGoalPos.set(-0.22, 1.78, pZ + 3.9);
             _camGoalTarget.set(0, 1.55, pZ - 2.2);
           } else if (currStage === 'yes_celebration') {
-            // Low-angle slow-motion orbit + cinematic push-in on Yes
             rt.yesSlowMo.orbitAngle += dt * 0.64;
             const pushT = THREE.MathUtils.clamp(rt.yesSlowMo.elapsed / 3.25, 0, 1);
             const pushEase = easeInOutCubic(pushT);
@@ -1307,9 +1712,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               coupleRig.position.z + Math.cos(rt.yesSlowMo.orbitAngle) * radius
             );
             _camGoalTarget.set(coupleRig.position.x, 1.32, coupleRig.position.z);
-          } else if (currStage === 'accepted' || currStage === 'kiss_prompt') {
-            _camGoalPos.set(0, 1.7, pZ + 3.4);
-            _camGoalTarget.set(0, 1.48, pZ - 1.4);
+          } else if (currStage === 'accepted' || currStage === 'kiss_prompt' || currStage === 'final') {
+            _camGoalPos.set(0, 1.72, pZ + 3.45);
+            _camGoalTarget.set(0, 1.44, pZ - 1.1);
           } else if (currStage === 'kissing') {
             rt.kissOrbitAngle += dt * 0.22;
             const radius = 2.65;
