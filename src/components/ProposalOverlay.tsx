@@ -1,22 +1,17 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { getTranslations } from '../i18n/translations';
+import { LanguageCode } from '../types/museum';
 
 interface ProposalOverlayProps {
   senderName: string;
+  language: LanguageCode;
   noCount: number;
   accepted: boolean;
   onClickYes: () => void;
   onClickNo: () => void;
   onClose: () => void;
 }
-
-const NO_PROMPTS = [
-  'are you sure? 👀',
-  'think again ❤️',
-  'pretty please 🥺',
-  'you know you want to 🥹',
-  'really really sure? 💕',
-];
 
 function KawaiiCatHeartSvg({ celebrating }: { celebrating: boolean }) {
   return (
@@ -124,6 +119,7 @@ function KawaiiCatHeartSvg({ celebrating }: { celebrating: boolean }) {
 
 export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
   senderName,
+  language,
   noCount,
   accepted,
   onClickYes,
@@ -131,21 +127,22 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
   onClose,
 }) => {
   const [dodgeOffset, setDodgeOffset] = useState({ x: 0, y: 0 });
+  const t = getTranslations(language);
   const showNo = !accepted && noCount < 4;
-  const subtitle = noCount > 0 ? NO_PROMPTS[(noCount - 1) % NO_PROMPTS.length] : '';
+  const subtitle =
+    noCount > 0 ? t.proposalNoPrompts[(noCount - 1) % t.proposalNoPrompts.length] : '';
 
   const yesHeight = Math.min(52 + noCount * 22, 130);
   const yesFontSize = Math.min(18 + noCount * 7, 46);
   const yesPaddingX = Math.min(46 + noCount * 36, 160);
-
   const noScale = Math.max(1 - noCount * 0.14, 0.56);
 
   const triggerDodge = () => {
     const dirX = Math.random() > 0.5 ? 1 : -1;
     const dirY = Math.random() > 0.5 ? 1 : -1;
     setDodgeOffset({
-      x: dirX * (22 + Math.random() * 48),
-      y: dirY * (10 + Math.random() * 24),
+      x: dirX * (24 + Math.random() * 52),
+      y: dirY * (12 + Math.random() * 26),
     });
   };
 
@@ -154,13 +151,13 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Will you marry me?"
+      aria-label={t.proposalQuestion}
     >
       <div className="relative w-full max-w-2xl bg-[#f5f2eb] border-[6px] border-[#1f1d1c] shadow-2xl px-6 py-10 sm:px-12 sm:py-14 text-center">
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close"
+          aria-label={t.close}
           className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full border border-stone-300 bg-white/90 hover:bg-white text-stone-600 hover:text-stone-900 flex items-center justify-center transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -171,7 +168,7 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
         {accepted ? (
           <div className="mt-4 space-y-3">
             <h2 className="font-serif-display text-4xl sm:text-5xl font-semibold text-stone-900">
-              forever starts now ❤️
+              {t.proposalAccepted}
             </h2>
             <p className="text-base text-stone-600">{senderName}</p>
             <div className="pt-4">
@@ -180,14 +177,14 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
                 onClick={onClose}
                 className="px-7 py-2.5 rounded-full bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-sm font-medium transition-colors cursor-pointer shadow-md"
               >
-                Return to Museum
+                {t.returnToMuseum}
               </button>
             </div>
           </div>
         ) : (
           <div className="mt-2">
             <h2 className="font-serif-display text-4xl sm:text-5xl font-semibold text-stone-900 leading-tight">
-              Will you marry me? 🥺❤️
+              {t.proposalQuestion}
             </h2>
 
             <div className="h-7 mt-2 flex items-center justify-center">
@@ -212,7 +209,7 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
                   noCount >= 4 ? 'w-full' : ''
                 }`}
               >
-                Yes
+                {t.yes}
               </button>
 
               {showNo && (
@@ -228,7 +225,7 @@ export const ProposalOverlay: React.FC<ProposalOverlayProps> = ({
                   }}
                   className="px-7 py-3 rounded-full bg-white hover:bg-stone-50 text-stone-700 border border-stone-300 font-medium text-sm shadow-sm transition-transform duration-150 cursor-pointer"
                 >
-                  No
+                  {t.no}
                 </button>
               )}
             </div>

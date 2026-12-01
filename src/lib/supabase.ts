@@ -1,7 +1,9 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
+  DEFAULT_CUSTOMIZATION,
   DEFAULT_SETTINGS,
   MemoryRecord,
+  MuseumCustomization,
   MuseumSettings,
   SortOrder,
 } from '../types/museum';
@@ -99,6 +101,44 @@ export async function saveMuseumSettings(settings: MuseumSettings): Promise<void
   const payload = [
     { key: 'couple_names', value: settings.couple_names.trim() },
     { key: 'intro', value: settings.intro.trim() },
+  ];
+
+  const { error } = await client
+    .from('settings')
+    .upsert(payload, { onConflict: 'key' });
+  if (error) throw error;
+}
+
+export async function fetchMuseumCustomization(): Promise<Partial<MuseumCustomization> | null> {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('settings')
+    .select('value')
+    .eq('key', 'museum_config')
+    .maybeSingle();
+
+  if (error || !data || typeof data.value !== 'string' || !data.value) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(data.value) as Partial<MuseumCustomization>;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMuseumCustomization(
+  customization: MuseumCustomization
+): Promise<void> {
+  const client = requireClient();
+  const combinedNames = `${customization.yourName.trim() || DEFAULT_CUSTOMIZATION.yourName} & ${
+    customization.partnerName.trim() || DEFAULT_CUSTOMIZATION.partnerName
+  }`;
+  const payload = [
+    { key: 'couple_names', value: combinedNames },
+    { key: 'museum_config', value: JSON.stringify(customization) },
   ];
 
   const { error } = await client

@@ -87,9 +87,20 @@ class MuseumAudioEngine {
     osc.stop(startTime + duration + 0.04);
   }
 
-  public startMusic(): void {
+  public startMusic(fadeDurationSec = 0.2): void {
     const ctx = this.ensureContext();
-    if (!ctx || this.started) return;
+    if (!ctx) return;
+
+    if (this.masterGain && fadeDurationSec > 0.25 && !this.muted) {
+      this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      this.masterGain.gain.linearRampToValueAtTime(
+        this.getTargetGain(),
+        ctx.currentTime + fadeDurationSec
+      );
+    }
+
+    if (this.started) return;
     this.started = true;
 
     const tick = () => {
@@ -108,6 +119,10 @@ class MuseumAudioEngine {
 
     tick();
     this.timerId = window.setInterval(tick, 460);
+  }
+
+  public fadeInIntroMusic(): void {
+    this.startMusic(2.2);
   }
 
   public setMuted(muted: boolean): void {

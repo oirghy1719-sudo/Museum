@@ -1,4 +1,16 @@
 import * as THREE from 'three';
+import { AvatarOutfit } from '../types/museum';
+
+export type AvatarStage =
+  | 'intro'
+  | 'entrance'
+  | 'tour'
+  | 'dance'
+  | 'proposing'
+  | 'proposal_modal'
+  | 'accepted'
+  | 'kiss_prompt'
+  | 'kissing';
 
 export interface ArticulatedAvatar {
   root: THREE.Group;
@@ -12,16 +24,9 @@ export interface ArticulatedAvatar {
   ringBox?: THREE.Group;
   isRightPartner: boolean;
   walkBlend: number;
+  danceBlend: number;
+  applyOutfit: (outfit: AvatarOutfit) => void;
 }
-
-export type AvatarStage =
-  | 'entrance'
-  | 'tour'
-  | 'proposing'
-  | 'proposal_modal'
-  | 'accepted'
-  | 'kiss_prompt'
-  | 'kissing';
 
 export function createCoupleAvatar(
   isRightPartner: boolean,
@@ -31,7 +36,7 @@ export function createCoupleAvatar(
 
   // Ground contact shadow
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.9, 0.9),
+    new THREE.PlaneGeometry(0.92, 0.92),
     new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
@@ -66,6 +71,25 @@ export function createCoupleAvatar(
   const shoeMat = new THREE.MeshStandardMaterial({
     color: isRightPartner ? '#d5c9bd' : '#1a1a1c',
     roughness: 0.7,
+  });
+
+  // Cultural / Modern outfit shared materials
+  const bengaliCreamMat = new THREE.MeshStandardMaterial({
+    color: '#fbf5e8',
+    roughness: 0.68,
+  });
+  const bengaliRedMat = new THREE.MeshStandardMaterial({
+    color: '#b81d2a',
+    roughness: 0.62,
+  });
+  const goldAccentMat = new THREE.MeshStandardMaterial({
+    color: '#d9ae4e',
+    roughness: 0.32,
+    metalness: 0.78,
+  });
+  const modernDressMat = new THREE.MeshStandardMaterial({
+    color: isRightPartner ? '#2a5a4e' : '#1f2430',
+    roughness: 0.56,
   });
 
   const bodyPivot = new THREE.Group();
@@ -105,13 +129,17 @@ export function createCoupleAvatar(
   torso.castShadow = true;
   bodyPivot.add(torso);
 
+  // Default outfit vest for left partner
+  let defaultVestMesh: THREE.Mesh | null = null;
   if (!isRightPartner) {
-    // White vest trim matching Theo in video
-    const vest = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.31, 8, 16), sleeveMat);
-    vest.scale.set(0.95, 0.98, 0.74);
-    vest.position.set(0, 1.03, 0.01);
-    vest.castShadow = true;
-    bodyPivot.add(vest);
+    defaultVestMesh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.18, 0.31, 8, 16),
+      sleeveMat
+    );
+    defaultVestMesh.scale.set(0.95, 0.98, 0.74);
+    defaultVestMesh.position.set(0, 1.03, 0.01);
+    defaultVestMesh.castShadow = true;
+    bodyPivot.add(defaultVestMesh);
   }
 
   // Arms
@@ -161,7 +189,7 @@ export function createCoupleAvatar(
   headGroup.add(head);
 
   if (isRightPartner) {
-    // Long flowing hair matching Luna in video
+    // Long flowing hair
     const crown = new THREE.Mesh(new THREE.SphereGeometry(0.188, 18, 14), hairMat);
     crown.position.set(0, 0.21, 0.01);
     headGroup.add(crown);
@@ -172,7 +200,7 @@ export function createCoupleAvatar(
     backHair.castShadow = true;
     headGroup.add(backHair);
   } else {
-    // Curly short hair matching Theo in video
+    // Curly short hair
     const puffs = [
       [0, 0.32, 0, 0.14],
       [-0.1, 0.28, 0.04, 0.11],
@@ -188,11 +216,229 @@ export function createCoupleAvatar(
     });
   }
 
+  // ---- OUTFIT ACCENT SUB-GROUPS (toggle visibility, lightweight reuse) ----
+  const bengaliGroup = new THREE.Group();
+  bengaliGroup.visible = false;
+  bodyPivot.add(bengaliGroup);
+
+  const bengaliHeadGroup = new THREE.Group();
+  bengaliHeadGroup.visible = false;
+  headGroup.add(bengaliHeadGroup);
+
+  const bengaliWristLeft = new THREE.Group();
+  const bengaliWristRight = new THREE.Group();
+  bengaliWristLeft.visible = false;
+  bengaliWristRight.visible = false;
+  leftArmPivot.add(bengaliWristLeft);
+  rightArmPivot.add(bengaliWristRight);
+
+  const modernGroup = new THREE.Group();
+  modernGroup.visible = false;
+  bodyPivot.add(modernGroup);
+
+  if (!isRightPartner) {
+    // BOY: Cream Panjabi tunic skirt + gold placket + maroon/gold Uttorio stole + Topor crown
+    const panjabiSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.185, 0.23, 0.42, 16),
+      bengaliCreamMat
+    );
+    panjabiSkirt.scale.set(1.05, 1, 0.78);
+    panjabiSkirt.position.y = 0.72;
+    bengaliGroup.add(panjabiSkirt);
+
+    const goldPlacket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, 0.28, 0.04),
+      goldAccentMat
+    );
+    goldPlacket.position.set(0, 1.12, -0.13);
+    bengaliGroup.add(goldPlacket);
+
+    const uttorio = new THREE.Mesh(
+      new THREE.TorusGeometry(0.21, 0.036, 8, 18),
+      bengaliRedMat
+    );
+    uttorio.scale.set(1.05, 1.35, 0.72);
+    uttorio.position.set(0.02, 1.06, -0.02);
+    uttorio.rotation.z = -0.35;
+    bengaliGroup.add(uttorio);
+
+    // Conical white-and-gold Topor wedding crown
+    const toporBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.185, 0.19, 0.075, 16),
+      goldAccentMat
+    );
+    toporBase.position.y = 0.34;
+    bengaliHeadGroup.add(toporBase);
+
+    const toporCone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.17, 0.34, 16),
+      bengaliCreamMat
+    );
+    toporCone.position.y = 0.54;
+    bengaliHeadGroup.add(toporCone);
+
+    const toporTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.03, 8, 8),
+      goldAccentMat
+    );
+    toporTip.position.y = 0.72;
+    bengaliHeadGroup.add(toporTip);
+
+    // Modern boy: crisp collar tie accent
+    const tie = new THREE.Mesh(
+      new THREE.BoxGeometry(0.045, 0.24, 0.03),
+      goldAccentMat
+    );
+    tie.position.set(0, 1.12, -0.135);
+    modernGroup.add(tie);
+  } else {
+    // GIRL: Red-bordered white Shari skirt + aanchal drape + gold necklace + shakha-pola + hair flower
+    const shariSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.175, 0.27, 0.74, 18),
+      bengaliCreamMat
+    );
+    shariSkirt.scale.set(1.06, 1, 0.84);
+    shariSkirt.position.y = 0.45;
+    shariSkirt.castShadow = true;
+    bengaliGroup.add(shariSkirt);
+
+    // Bold sindoor-red border (par) at saree hem
+    const shariPar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.258, 0.276, 0.11, 18),
+      bengaliRedMat
+    );
+    shariPar.scale.set(1.06, 1, 0.84);
+    shariPar.position.y = 0.12;
+    bengaliGroup.add(shariPar);
+
+    // Gold trim along par
+    const goldBorder = new THREE.Mesh(
+      new THREE.TorusGeometry(0.26, 0.012, 6, 20),
+      goldAccentMat
+    );
+    goldBorder.rotation.x = Math.PI / 2;
+    goldBorder.scale.set(1.06, 0.84, 1);
+    goldBorder.position.y = 0.175;
+    bengaliGroup.add(goldBorder);
+
+    // Diagonal aanchal pallu sash across chest & shoulder
+    const aanchal = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.56, 0.28),
+      bengaliCreamMat
+    );
+    aanchal.position.set(-0.04, 1.05, 0);
+    aanchal.rotation.z = -0.45;
+    bengaliGroup.add(aanchal);
+
+    const aanchalRed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.035, 0.57, 0.29),
+      bengaliRedMat
+    );
+    aanchalRed.position.set(-0.09, 1.05, 0);
+    aanchalRed.rotation.z = -0.45;
+    bengaliGroup.add(aanchalRed);
+
+    // Gold necklace
+    const necklace = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.016, 8, 16),
+      goldAccentMat
+    );
+    necklace.rotation.x = Math.PI * 0.42;
+    necklace.position.set(0, 1.27, -0.05);
+    bengaliGroup.add(necklace);
+
+    // Shakha-Pola (red & white bangles) on both wrists
+    [bengaliWristLeft, bengaliWristRight].forEach((wrist) => {
+      const shakha = new THREE.Mesh(
+        new THREE.TorusGeometry(0.056, 0.012, 6, 14),
+        bengaliCreamMat
+      );
+      shakha.rotation.x = Math.PI / 2;
+      shakha.position.y = -0.44;
+      wrist.add(shakha);
+
+      const pola = new THREE.Mesh(
+        new THREE.TorusGeometry(0.057, 0.012, 6, 14),
+        bengaliRedMat
+      );
+      pola.rotation.x = Math.PI / 2;
+      pola.position.y = -0.47;
+      wrist.add(pola);
+    });
+
+    // Red flower tucked in hair + tiny bindi
+    const hairFlower = new THREE.Mesh(
+      new THREE.SphereGeometry(0.062, 10, 8),
+      bengaliRedMat
+    );
+    hairFlower.position.set(0.15, 0.2, 0.04);
+    bengaliHeadGroup.add(hairFlower);
+
+    const bindi = new THREE.Mesh(
+      new THREE.SphereGeometry(0.016, 8, 8),
+      bengaliRedMat
+    );
+    bindi.position.set(0, 0.225, -0.172);
+    bengaliHeadGroup.add(bindi);
+
+    // Modern girl: chic flared evening gown skirt
+    const modernSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.17, 0.29, 0.68, 18),
+      modernDressMat
+    );
+    modernSkirt.scale.set(1.06, 1, 0.84);
+    modernSkirt.position.y = 0.48;
+    modernSkirt.castShadow = true;
+    modernGroup.add(modernSkirt);
+  }
+
+  const applyOutfit = (outfit: AvatarOutfit) => {
+    bengaliGroup.visible = outfit === 'bengali';
+    bengaliHeadGroup.visible = outfit === 'bengali';
+    bengaliWristLeft.visible = outfit === 'bengali';
+    bengaliWristRight.visible = outfit === 'bengali';
+    modernGroup.visible = outfit === 'modern';
+    if (defaultVestMesh) {
+      defaultVestMesh.visible = outfit === 'default';
+    }
+
+    if (outfit === 'bengali') {
+      if (isRightPartner) {
+        topMat.color.set('#b81d2a'); // crimson blouse
+        sleeveMat.color.set('#b81d2a');
+        pantsMat.color.set('#fbf5e8');
+        shoeMat.color.set('#d4a64a');
+      } else {
+        topMat.color.set('#fbf5e8'); // cream silk panjabi
+        sleeveMat.color.set('#fbf5e8');
+        pantsMat.color.set('#f6eedc'); // cream dhuti
+        shoeMat.color.set('#7a4b2a');
+      }
+    } else if (outfit === 'modern') {
+      if (isRightPartner) {
+        topMat.color.set('#2a5a4e'); // emerald evening gown
+        sleeveMat.color.set('#2a5a4e');
+        pantsMat.color.set('#2a5a4e');
+        shoeMat.color.set('#c9aa6e');
+      } else {
+        topMat.color.set('#1f2430'); // midnight blazer
+        sleeveMat.color.set('#1f2430');
+        pantsMat.color.set('#191c24');
+        shoeMat.color.set('#141416');
+      }
+    } else {
+      topMat.color.set('#ef9db4');
+      sleeveMat.color.set(isRightPartner ? '#ef9db4' : '#f6f3ee');
+      pantsMat.color.set(isRightPartner ? '#f5f4f0' : '#1e1e22');
+      shoeMat.color.set(isRightPartner ? '#d5c9bd' : '#1a1a1c');
+    }
+  };
+
   const headAnchor = new THREE.Object3D();
   headAnchor.position.set(0, 0.48, 0);
   headGroup.add(headAnchor);
 
-  // Velvet proposal ring box attached to Theo's right hand
+  // Velvet proposal ring box attached to partner 1's right hand
   let ringBox: THREE.Group | undefined;
   if (!isRightPartner) {
     ringBox = new THREE.Group();
@@ -237,6 +483,8 @@ export function createCoupleAvatar(
     ringBox,
     isRightPartner,
     walkBlend: 0,
+    danceBlend: 0,
+    applyOutfit,
   };
 }
 
@@ -246,10 +494,15 @@ export function updateCoupleAnimation(
   dt: number,
   elapsed: number,
   walkSpeed: number,
-  stage: AvatarStage
+  stage: AvatarStage,
+  danceReachedCenter = false
 ): void {
   const rate = 1 - Math.exp(-8 * dt);
   const idleBreath = Math.sin(elapsed * 2.1) * 0.012;
+
+  const isWaltzing = stage === 'dance' && danceReachedCenter;
+  theo.danceBlend = THREE.MathUtils.damp(theo.danceBlend, isWaltzing ? 1 : 0, 4.2, dt);
+  luna.danceBlend = THREE.MathUtils.damp(luna.danceBlend, isWaltzing ? 1 : 0, 4.2, dt);
 
   if (stage === 'proposing' || stage === 'proposal_modal') {
     theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.62, rate);
@@ -257,6 +510,7 @@ export function updateCoupleAnimation(
     theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, -Math.PI * 0.42, rate);
 
     theo.bodyPivot.position.y = THREE.MathUtils.lerp(theo.bodyPivot.position.y, -0.34, rate);
+    theo.bodyPivot.rotation.z = THREE.MathUtils.lerp(theo.bodyPivot.rotation.z, 0, rate);
     theo.leftLegPivot.rotation.x = THREE.MathUtils.lerp(theo.leftLegPivot.rotation.x, 1.05, rate);
     theo.rightLegPivot.rotation.x = THREE.MathUtils.lerp(theo.rightLegPivot.rotation.x, -1.12, rate);
     theo.leftArmPivot.rotation.x = THREE.MathUtils.lerp(theo.leftArmPivot.rotation.x, 0.12, rate);
@@ -270,6 +524,7 @@ export function updateCoupleAnimation(
     luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, Math.PI * 0.45, rate);
 
     luna.bodyPivot.position.y = THREE.MathUtils.lerp(luna.bodyPivot.position.y, idleBreath, rate);
+    luna.bodyPivot.rotation.z = THREE.MathUtils.lerp(luna.bodyPivot.rotation.z, 0, rate);
     luna.leftLegPivot.rotation.x = THREE.MathUtils.lerp(luna.leftLegPivot.rotation.x, 0, rate);
     luna.rightLegPivot.rotation.x = THREE.MathUtils.lerp(luna.rightLegPivot.rotation.x, 0, rate);
     luna.leftArmPivot.rotation.x = THREE.MathUtils.lerp(luna.leftArmPivot.rotation.x, 0.95, rate);
@@ -292,6 +547,8 @@ export function updateCoupleAnimation(
 
     theo.bodyPivot.position.y = THREE.MathUtils.lerp(theo.bodyPivot.position.y, idleBreath, rate);
     luna.bodyPivot.position.y = THREE.MathUtils.lerp(luna.bodyPivot.position.y, idleBreath, rate);
+    theo.bodyPivot.rotation.z = THREE.MathUtils.lerp(theo.bodyPivot.rotation.z, 0, rate);
+    luna.bodyPivot.rotation.z = THREE.MathUtils.lerp(luna.bodyPivot.rotation.z, 0, rate);
 
     theo.leftLegPivot.rotation.x = THREE.MathUtils.lerp(theo.leftLegPivot.rotation.x, 0, rate);
     theo.rightLegPivot.rotation.x = THREE.MathUtils.lerp(theo.rightLegPivot.rotation.x, 0, rate);
@@ -324,6 +581,7 @@ export function updateCoupleAnimation(
 
     [theo, luna].forEach((av) => {
       av.bodyPivot.position.y = THREE.MathUtils.lerp(av.bodyPivot.position.y, idleBreath, rate);
+      av.bodyPivot.rotation.z = THREE.MathUtils.lerp(av.bodyPivot.rotation.z, 0, rate);
       av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(av.leftLegPivot.rotation.x, 0, rate);
       av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(av.rightLegPivot.rotation.x, 0, rate);
       av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(av.leftArmPivot.rotation.x, 0.15, rate);
@@ -335,39 +593,63 @@ export function updateCoupleAnimation(
     return;
   }
 
-  // Hand-in-hand tour walking + idle breathing
-  theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.25, rate);
-  theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0, rate);
-  theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, 0, rate);
+  // Smooth blend between Idle/Walk and Romantic Waltz Dance
+  const d = theo.danceBlend;
+  const waltzPhase = elapsed * 1.45;
+  const waltzStep = Math.sin(waltzPhase) * 0.24;
+  const waltzRise = (Math.sin(waltzPhase * 2) * 0.5 + 0.5) * 0.032;
+  const waltzSway = Math.sin(waltzPhase) * 0.06;
 
-  luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.25, rate);
+  // Root positions blend smoothly from hand-in-hand side-by-side (-0.25 / +0.25) to facing each other
+  const targetTheoX = THREE.MathUtils.lerp(-0.25, -0.23, d);
+  const targetLunaX = THREE.MathUtils.lerp(0.25, 0.23, d);
+  const targetTheoYaw = THREE.MathUtils.lerp(0, -Math.PI * 0.5, d);
+  const targetLunaYaw = THREE.MathUtils.lerp(0, Math.PI * 0.5, d);
+
+  theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, targetTheoX, rate);
+  theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0, rate);
+  theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, targetTheoYaw, rate);
+
+  luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, targetLunaX, rate);
   luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0, rate);
-  luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, 0, rate);
+  luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, targetLunaYaw, rate);
 
   const cycle = elapsed * 7.4;
   [theo, luna].forEach((av, idx) => {
     av.walkBlend = THREE.MathUtils.damp(av.walkBlend, walkSpeed, 6.5, dt);
-    const b = av.walkBlend;
+    const b = av.walkBlend * (1 - d);
     const phase = cycle + idx * 0.12;
-    const legSwing = Math.sin(phase) * 0.45 * b;
-    const bob = Math.abs(Math.sin(phase)) * 0.032 * b + idleBreath * (1 - b);
+    const walkLeg = Math.sin(phase) * 0.45 * b;
+    const walkBob = Math.abs(Math.sin(phase)) * 0.032 * b + idleBreath * (1 - b);
 
-    av.bodyPivot.position.y = bob;
-    av.leftLegPivot.rotation.x = legSwing;
-    av.rightLegPivot.rotation.x = -legSwing;
-    av.headGroup.rotation.x = Math.sin(elapsed * 1.6 + idx) * 0.025 * (1 - b * 0.5);
+    const stepDir = idx === 0 ? waltzStep : -waltzStep;
+    const swayDir = idx === 0 ? waltzSway : -waltzSway;
+
+    av.bodyPivot.position.y = THREE.MathUtils.lerp(walkBob, waltzRise, d);
+    av.bodyPivot.rotation.z = THREE.MathUtils.lerp(0, swayDir, d);
+    av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(walkLeg, stepDir, d);
+    av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(-walkLeg, -stepDir, d);
+
+    const idleHead = Math.sin(elapsed * 1.6 + idx) * 0.025 * (1 - b * 0.5);
+    const danceHead = Math.sin(waltzPhase * 0.5 + idx) * 0.05;
+    av.headGroup.rotation.x = THREE.MathUtils.lerp(idleHead, danceHead, d);
 
     if (!av.isRightPartner) {
-      // Theo's right hand reaches lightly to Luna's left hand
-      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(av.rightArmPivot.rotation.z, 0.2, rate);
-      av.rightArmPivot.rotation.x = 0.08 + legSwing * 0.2;
-      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(av.leftArmPivot.rotation.z, 0, rate);
-      av.leftArmPivot.rotation.x = -legSwing * 0.55;
+      const walkRightX = 0.08 + walkLeg * 0.2;
+      const walkLeftX = -walkLeg * 0.55;
+      // Right hand clasps partner's left hand extended, left arm holds waist/shoulder
+      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, 0.92 + waltzSway * 0.4, d);
+      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0.2, 0.28, d);
+      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, 0.78 - waltzSway * 0.3, d);
+      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(0, -0.34, d);
     } else {
-      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(av.leftArmPivot.rotation.z, -0.2, rate);
-      av.leftArmPivot.rotation.x = 0.08 - legSwing * 0.2;
-      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(av.rightArmPivot.rotation.z, 0, rate);
-      av.rightArmPivot.rotation.x = legSwing * 0.55;
+      const walkLeftX = 0.08 - walkLeg * 0.2;
+      const walkRightX = walkLeg * 0.55;
+      // Left hand clasps partner's right hand, right arm rests on shoulder
+      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, 0.92 - waltzSway * 0.4, d);
+      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(-0.2, -0.28, d);
+      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, 0.82 + waltzSway * 0.3, d);
+      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0, 0.34, d);
     }
   });
 }

@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { getMemoryPhotoUrl } from '../lib/supabase';
-import { MemoryRecord } from '../types/museum';
+import {
+  MemoryRecord,
+  PlacedDecorItem,
+  RoomId,
+  RoomThemesMap,
+} from '../types/museum';
+import type { BengaliAssetKit } from './bengaliProps';
 import {
   createFacadeSignTexture,
   createFallbackMemoryTexture,
@@ -21,17 +27,29 @@ export interface ExhibitStop {
 export interface MuseumSceneHandles {
   leftDoorPivot: THREE.Group;
   rightDoorPivot: THREE.Group;
+  introSpillLight: THREE.PointLight;
+  danceSpotLight: THREE.SpotLight | null;
+  danceCenter: THREE.Vector3;
   proposalScreenMesh: THREE.Mesh;
   proposalPosition: THREE.Vector3;
   exhibitStops: ExhibitStop[];
   walkableBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  decorGroup: THREE.Group;
+  updateMuseumTitle: (title: string) => void;
   updateProposalScreen: (opts: ProposalScreenOptions) => void;
+  applyRoomThemes: (themes: RoomThemesMap) => Promise<void>;
+  syncDecorItems: (items: PlacedDecorItem[], selectedId: string | null) => Promise<void>;
   burstHearts: (origin: THREE.Vector3, count?: number) => void;
-  updateParticles: (dt: number, emitOrigin: THREE.Vector3 | null) => void;
+  updateParticles: (
+    dt: number,
+    elapsed: number,
+    heartOrigin: THREE.Vector3 | null,
+    petalOrigin: THREE.Vector3 | null
+  ) => void;
   dispose: () => void;
 }
 
-interface HeartParticle {
+interface FloatingParticle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
   rotSpeed: THREE.Vector3;
@@ -178,6 +196,25 @@ export function buildVideoMuseumScene(
   const totalDepth = doorZ - backWallZ + 12;
   const centerZ = (doorZ + 7 + backWallZ) / 2;
 
+  // Center of the gallery aisle for Dance Moment
+  const danceCenterZ = Math.min(startGalleryZ + 1.8, (startGalleryZ + proposalZ) / 2 + 1.4);
+  const danceCenter = new THREE.Vector3(0, 0, danceCenterZ);
+
+  // Warm intro spill light inside threshold (ramps during intro door opening)
+  const introSpillLight = new THREE.PointLight('#ffdfaa', 0.0, 12, 1.5);
+  introSpillLight.position.set(0, 2.35, doorZ - 1.1);
+  scene.add(introSpillLight);
+
+  // Overhead Dance SpotLight (fades in during Dance Moment)
+  let danceSpotLight: THREE.SpotLight | null = null;
+  if (!isSoftwareGl) {
+    danceSpotLight = new THREE.SpotLight('#ffebd2', 0.0, 9.5, Math.PI * 0.24, 0.88, 1.4);
+    danceSpotLight.position.set(danceCenter.x, wallHeight - 0.25, danceCenter.z);
+    danceSpotLight.target.position.set(danceCenter.x, 0.85, danceCenter.z);
+    scene.add(danceSpotLight);
+    scene.add(danceSpotLight.target);
+  }
+
   // Pastel ivory, blush pink, warm-white & soft gold palette
   const floorTex = track(createMuseumFloorTexture());
   floorTex.anisotropy = Math.min(maxAnisotropy, 8);
@@ -269,7 +306,7 @@ export function buildVideoMuseumScene(
     scene.add(rail);
   });
 
-  // Back wall blush accent panel + gold trim
+  // Back wall blush accent panel
   const backBlush = new THREE.Mesh(
     track(new THREE.PlaneGeometry(7.2, 3.6)),
     blushAccentMat
@@ -305,7 +342,6 @@ export function buildVideoMuseumScene(
     pLight.position.set(0, wallHeight - 0.5, z);
     scene.add(pLight);
 
-    // Arched windows with soft light rays on alternating side walls
     [-1, 1].forEach((side) => {
       const wx = side * (hallWidth / 2 - 0.19);
       const winFrame = new THREE.Mesh(
@@ -323,7 +359,6 @@ export function buildVideoMuseumScene(
       pane.position.set(wx - side * 0.04, 2.35, z);
       scene.add(pane);
 
-      // Soft angled light ray from window
       const ray = new THREE.Mesh(track(new THREE.PlaneGeometry(1.1, 3.4)), rayMat);
       ray.position.set(wx - side * 1.1, 1.45, z);
       ray.rotation.z = side * 0.58;
@@ -332,7 +367,7 @@ export function buildVideoMuseumScene(
     });
   }
 
-  // Fairy lights draped softly along the ceiling (InstancedMesh bulbs that gently bloom)
+  // Fairy lights draped softly along the ceiling
   const fairyBulbPositions: THREE.Vector3[] = [];
   const wireMat = track(
     new THREE.MeshStandardMaterial({ color: '#cbb999', roughness: 0.7 })
@@ -428,10 +463,11 @@ export function buildVideoMuseumScene(
     facadeGroup.add(col);
   });
 
-  const signTex = track(createFacadeSignTexture(museumTitle));
+  let signTex = track(createFacadeSignTexture(museumTitle));
+  const signMat = track(new THREE.MeshBasicMaterial({ map: signTex }));
   const signMesh = new THREE.Mesh(
     track(new THREE.PlaneGeometry(2.4, 0.6)),
-    track(new THREE.MeshBasicMaterial({ map: signTex }))
+    signMat
   );
   signMesh.position.set(0, 3.65, 0.3);
   facadeGroup.add(signMesh);
@@ -488,7 +524,6 @@ export function buildVideoMuseumScene(
     const zPos = startGalleryZ - bayIdx * baySpacing;
     const xPos = isLeft ? -2.45 : 2.45;
 
-    // Bright warm-white gallery partition wall with blush inset & gold trim
     const partition = new THREE.Mesh(
       track(new THREE.BoxGeometry(3.2, 3.3, 0.36)),
       partitionMat
@@ -514,7 +549,6 @@ export function buildVideoMuseumScene(
 
     const mountZ = zPos + 0.21;
 
-    // Soft wall contact shadow right behind/under each frame
     const wallShadow = new THREE.Mesh(
       track(new THREE.PlaneGeometry(2.35, 1.85)),
       frameShadowMat
@@ -566,12 +600,11 @@ export function buildVideoMuseumScene(
         },
         undefined,
         () => {
-          // Keep clean archival fallback texture on error
+          // Keep clean fallback texture
         }
       );
     }
 
-    // Small warm brass picture light bar above frame
     const arm = new THREE.Mesh(fixtureArmGeo, goldTrimMat);
     arm.position.set(0, 0.92, 0.09);
     frameGroup.add(arm);
@@ -580,7 +613,6 @@ export function buildVideoMuseumScene(
     bar.position.set(0, 0.92, 0.19);
     frameGroup.add(bar);
 
-    // Gentle warm cone spotlight (low intensity 0.85 so colors stay vivid & never blown out)
     if (!isSoftwareGl) {
       const spot = new THREE.SpotLight('#ffebd0', 0.85, 4.8, Math.PI * 0.22, 0.8, 1.6);
       spot.position.set(xPos, 2.95, mountZ + 0.72);
@@ -589,7 +621,6 @@ export function buildVideoMuseumScene(
       scene.add(spot.target);
     }
 
-    // White museum display pedestal & placard below frame
     const plinth = new THREE.Mesh(
       track(new THREE.BoxGeometry(1.15, 0.72, 0.45)),
       plinthMat
@@ -623,7 +654,6 @@ export function buildVideoMuseumScene(
   // Proposal Sanctuary at the far end
   const proposalPosition = new THREE.Vector3(0, 0, proposalZ + 2.2);
 
-  // Wooden museum bench in front of Proposal Screen
   const benchGroup = new THREE.Group();
   benchGroup.position.set(0, 0, proposalZ + 1.15);
   const benchTop = new THREE.Mesh(
@@ -668,7 +698,143 @@ export function buildVideoMuseumScene(
   proposalScreenMesh.layers.enable(1);
   scene.add(proposalScreenMesh);
 
-  // 3D Celebratory Heart Particles Pool
+  // Lazy-loaded Bengali Room Overlays & Placeable Decor Manager
+  const roomRanges: Record<RoomId, { zMin: number; zMax: number }> = {
+    foyer: { zMin: startGalleryZ + 2.4, zMax: doorZ - 0.1 },
+    gallery: { zMin: proposalZ + 3.4, zMax: startGalleryZ + 2.4 },
+    sanctuary: { zMin: backWallZ + 0.25, zMax: proposalZ + 3.4 },
+  };
+  const roomOverlayRoot = new THREE.Group();
+  scene.add(roomOverlayRoot);
+  const roomOverlayMap = new Map<RoomId, THREE.Group>();
+
+  const decorGroup = new THREE.Group();
+  scene.add(decorGroup);
+  const decorNodeMap = new Map<string, { type: PlacedDecorItem['type']; group: THREE.Group }>();
+
+  const selRingGeo = track(new THREE.RingGeometry(0.55, 0.65, 28));
+  const selRingMat = track(
+    new THREE.MeshBasicMaterial({
+      color: '#e0b861',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  const selectionRing = new THREE.Mesh(selRingGeo, selRingMat);
+  selectionRing.rotation.x = -Math.PI / 2;
+  selectionRing.position.y = 0.025;
+  selectionRing.visible = false;
+  scene.add(selectionRing);
+
+  let bengaliKit: BengaliAssetKit | null = null;
+  let bengaliModulePromise: Promise<typeof import('./bengaliProps')> | null = null;
+  const roomFlames: THREE.Object3D[] = [];
+  const decorFlames: THREE.Object3D[] = [];
+  const decorSwings: THREE.Object3D[] = [];
+  let currentThemes: RoomThemesMap = { foyer: 'classic', gallery: 'classic', sanctuary: 'classic' };
+  let currentDecorItems: PlacedDecorItem[] = [];
+  let currentSelectedDecorId: string | null = null;
+
+  const ensureBengaliAssets = async () => {
+    if (!bengaliModulePromise) {
+      bengaliModulePromise = import('./bengaliProps');
+    }
+    const mod = await bengaliModulePromise;
+    if (!bengaliKit) {
+      bengaliKit = mod.createBengaliAssetKit(maxAnisotropy);
+    }
+    return { mod, kit: bengaliKit };
+  };
+
+  const applyRoomThemes = async (themes: RoomThemesMap) => {
+    currentThemes = themes;
+    const anyBengali =
+      themes.foyer === 'bengali' ||
+      themes.gallery === 'bengali' ||
+      themes.sanctuary === 'bengali';
+
+    if (!anyBengali && roomOverlayMap.size === 0) return;
+
+    const { mod, kit } = anyBengali ? await ensureBengaliAssets() : { mod: null, kit: null };
+    if (themes !== currentThemes) return; // Stale async guard
+
+    roomFlames.length = 0;
+    (['foyer', 'gallery', 'sanctuary'] as RoomId[]).forEach((rid) => {
+      const existing = roomOverlayMap.get(rid);
+      if (existing) {
+        roomOverlayRoot.remove(existing);
+        roomOverlayMap.delete(rid);
+      }
+      if (themes[rid] === 'bengali' && mod && kit) {
+        const range = roomRanges[rid];
+        const overlay = mod.buildBengaliRoomOverlay(
+          rid,
+          range.zMin,
+          range.zMax,
+          hallWidth,
+          wallHeight,
+          kit,
+          roomFlames
+        );
+        roomOverlayRoot.add(overlay);
+        roomOverlayMap.set(rid, overlay);
+      }
+    });
+  };
+
+  const syncDecorItems = async (items: PlacedDecorItem[], selectedId: string | null) => {
+    currentDecorItems = items;
+    currentSelectedDecorId = selectedId;
+
+    if (items.length === 0 && decorNodeMap.size === 0) {
+      selectionRing.visible = false;
+      return;
+    }
+
+    const { mod, kit } = items.length > 0 ? await ensureBengaliAssets() : { mod: null, kit: null };
+    if (items !== currentDecorItems) return;
+
+    const desiredIds = new Set(items.map((it) => it.id));
+    for (const [id, entry] of decorNodeMap.entries()) {
+      if (!desiredIds.has(id)) {
+        decorGroup.remove(entry.group);
+        decorNodeMap.delete(id);
+      }
+    }
+
+    decorFlames.length = 0;
+    decorSwings.length = 0;
+
+    for (const item of items) {
+      let entry = decorNodeMap.get(item.id);
+      if (!entry && mod && kit) {
+        const grp = mod.buildPlaceableDecorMesh(item.type, kit, decorFlames, decorSwings);
+        grp.traverse((child) => {
+          child.userData.decorId = item.id;
+          child.layers.enable(1);
+        });
+        decorGroup.add(grp);
+        entry = { type: item.type, group: grp };
+        decorNodeMap.set(item.id, entry);
+      }
+      if (entry) {
+        entry.group.position.set(item.x, 0, item.z);
+        entry.group.rotation.y = item.rotationY;
+      }
+    }
+
+    const sel = items.find((it) => it.id === currentSelectedDecorId);
+    if (sel) {
+      selectionRing.position.set(sel.x, 0.025, sel.z);
+      selectionRing.visible = true;
+    } else {
+      selectionRing.visible = false;
+    }
+  };
+
+  // Capped Particle Pools: 65 Hearts + 28 Rose/Marigold Petals for Dance
   const heartGeo = track(createHeartGeometry());
   const heartMatRed = track(
     new THREE.MeshStandardMaterial({
@@ -687,7 +853,7 @@ export function buildVideoMuseumScene(
     })
   );
 
-  const hearts: HeartParticle[] = [];
+  const hearts: FloatingParticle[] = [];
   for (let i = 0; i < 65; i++) {
     const mesh = new THREE.Mesh(heartGeo, i % 2 === 0 ? heartMatRed : heartMatPink);
     mesh.visible = false;
@@ -702,7 +868,31 @@ export function buildVideoMuseumScene(
     });
   }
 
+  const petalGeo = track(new THREE.CircleGeometry(0.055, 6));
+  const petalRoseMat = track(
+    new THREE.MeshBasicMaterial({ color: '#e14b6a', side: THREE.DoubleSide })
+  );
+  const petalMarigoldMat = track(
+    new THREE.MeshBasicMaterial({ color: '#fb923c', side: THREE.DoubleSide })
+  );
+  const petals: FloatingParticle[] = [];
+  for (let i = 0; i < 28; i++) {
+    const mesh = new THREE.Mesh(petalGeo, i % 2 === 0 ? petalRoseMat : petalMarigoldMat);
+    mesh.visible = false;
+    scene.add(mesh);
+    petals.push({
+      mesh,
+      vel: new THREE.Vector3(),
+      rotSpeed: new THREE.Vector3(),
+      life: 0,
+      maxLife: 4.0,
+      active: false,
+    });
+  }
+
   let emitTimer = 0;
+  let petalTimer = 0;
+
   const spawnHeart = (origin: THREE.Vector3) => {
     const slot = hearts.find((h) => !h.active);
     if (!slot) return;
@@ -729,9 +919,37 @@ export function buildVideoMuseumScene(
     slot.mesh.visible = true;
   };
 
+  const spawnPetal = (origin: THREE.Vector3) => {
+    const slot = petals.find((p) => !p.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.life = 0;
+    slot.maxLife = 3.2 + Math.random() * 1.4;
+    slot.mesh.position.set(
+      origin.x + (Math.random() - 0.5) * 2.4,
+      origin.y + 2.2 + Math.random() * 1.0,
+      origin.z + (Math.random() - 0.5) * 2.4
+    );
+    slot.mesh.scale.setScalar(0.8 + Math.random() * 0.6);
+    slot.vel.set(
+      (Math.random() - 0.5) * 0.45,
+      -(0.42 + Math.random() * 0.35),
+      (Math.random() - 0.5) * 0.45
+    );
+    slot.rotSpeed.set(
+      1.2 + Math.random() * 1.5,
+      1.6 + Math.random() * 2.0,
+      1.0 + Math.random() * 1.5
+    );
+    slot.mesh.visible = true;
+  };
+
   return {
     leftDoorPivot,
     rightDoorPivot,
+    introSpillLight,
+    danceSpotLight,
+    danceCenter,
     proposalScreenMesh,
     proposalPosition,
     exhibitStops,
@@ -741,23 +959,40 @@ export function buildVideoMuseumScene(
       minZ: backWallZ + 1.4,
       maxZ: doorZ + 3.0,
     },
+    decorGroup,
+    updateMuseumTitle: (title: string) => {
+      const nextTex = track(createFacadeSignTexture(title || 'Our Museum'));
+      signMat.map = nextTex;
+      signMat.needsUpdate = true;
+      signTex = nextTex;
+    },
     updateProposalScreen: (opts) => {
       drawProposalScreenCanvas(screenCanvas, opts);
       screenTex.needsUpdate = true;
     },
+    applyRoomThemes,
+    syncDecorItems,
     burstHearts: (origin, count = 42) => {
       for (let i = 0; i < count; i++) {
         spawnHeart(origin);
       }
     },
-    updateParticles: (dt, emitOrigin) => {
-      if (emitOrigin) {
+    updateParticles: (dt, elapsed, heartOrigin, petalOrigin) => {
+      if (heartOrigin) {
         emitTimer += dt;
-        if (emitTimer > 0.09) {
+        if (emitTimer > 0.1) {
           emitTimer = 0;
-          spawnHeart(emitOrigin);
+          spawnHeart(heartOrigin);
         }
       }
+      if (petalOrigin) {
+        petalTimer += dt;
+        if (petalTimer > 0.14) {
+          petalTimer = 0;
+          spawnPetal(petalOrigin);
+        }
+      }
+
       for (const h of hearts) {
         if (!h.active) continue;
         h.life += dt;
@@ -774,11 +1009,47 @@ export function buildVideoMuseumScene(
         const s = 0.75 * Math.min(1, h.life * 4) * fade;
         h.mesh.scale.set(s, s, s);
       }
+
+      for (const p of petals) {
+        if (!p.active) continue;
+        p.life += dt;
+        if (p.life >= p.maxLife || p.mesh.position.y <= 0.03) {
+          p.active = false;
+          p.mesh.visible = false;
+          continue;
+        }
+        p.mesh.position.x += (p.vel.x + Math.sin(elapsed * 2.5 + p.life) * 0.18) * dt;
+        p.mesh.position.y += p.vel.y * dt;
+        p.mesh.position.z += (p.vel.z + Math.cos(elapsed * 2.2 + p.life) * 0.18) * dt;
+        p.mesh.rotation.x += p.rotSpeed.x * dt;
+        p.mesh.rotation.y += p.rotSpeed.y * dt;
+        p.mesh.rotation.z += p.rotSpeed.z * dt;
+      }
+
+      // Gentle diya flame flicker & flower swing sway
+      for (let i = 0; i < roomFlames.length; i++) {
+        const fl = roomFlames[i];
+        const flicker = 0.88 + Math.sin(elapsed * 9.5 + i * 1.7) * 0.14;
+        fl.scale.set(1, flicker, 1);
+      }
+      for (let i = 0; i < decorFlames.length; i++) {
+        const fl = decorFlames[i];
+        const flicker = 0.88 + Math.sin(elapsed * 9.5 + i * 2.1) * 0.14;
+        fl.scale.set(1, flicker, 1);
+      }
+      for (let i = 0; i < decorSwings.length; i++) {
+        decorSwings[i].rotation.x = Math.sin(elapsed * 1.35 + i) * 0.11;
+      }
     },
     dispose: () => {
       for (const d of disposables) {
         d.dispose();
       }
+      if (bengaliKit) {
+        bengaliKit.dispose();
+        bengaliKit = null;
+      }
+      void signTex;
     },
   };
 }

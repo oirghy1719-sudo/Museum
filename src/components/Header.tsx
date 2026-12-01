@@ -1,10 +1,13 @@
 import React from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
-import { ViewMode } from '../types/museum';
+import { getTranslations } from '../i18n/translations';
+import { LanguageCode, ViewMode } from '../types/museum';
 
 interface HeaderProps {
   route: '/' | '/admin';
   viewMode: ViewMode;
+  museumTitle: string;
+  language: LanguageCode;
   isLoggedIn: boolean;
   muted: boolean;
   onToggleMute: () => void;
@@ -16,6 +19,8 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   route,
   viewMode,
+  museumTitle,
+  language,
   isLoggedIn,
   muted,
   onToggleMute,
@@ -23,6 +28,8 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectView,
   onSignOut,
 }) => {
+  const t = getTranslations(language);
+
   const handleNavMuseum = (e: React.MouseEvent) => {
     e.preventDefault();
     onSelectView('gallery');
@@ -51,9 +58,9 @@ export const Header: React.FC<HeaderProps> = ({
         <a
           href="/"
           onClick={handleNavMuseum}
-          className="font-serif-display text-xl sm:text-2xl font-semibold tracking-wide text-[#FAF6EF] whitespace-nowrap shrink-0"
+          className="font-serif-display text-xl sm:text-2xl font-semibold tracking-wide text-[#FAF6EF] whitespace-nowrap shrink-0 truncate max-w-[160px] sm:max-w-[240px]"
         >
-          Our Museum
+          {museumTitle || 'Our Museum'}
         </a>
 
         {/* Zone 2: Clean Text Nav */}
@@ -70,7 +77,7 @@ export const Header: React.FC<HeaderProps> = ({
                 : 'border-transparent hover:text-white'
             }`}
           >
-            3D Museum
+            {t.navMuseum}
           </a>
           <a
             href="/#timeline"
@@ -81,7 +88,7 @@ export const Header: React.FC<HeaderProps> = ({
                 : 'border-transparent hover:text-white'
             }`}
           >
-            Timeline
+            {t.navTimeline}
           </a>
           <a
             href="/admin"
@@ -92,7 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
                 : 'border-transparent hover:text-white'
             }`}
           >
-            Admin
+            {t.navAdmin}
           </a>
         </nav>
 
@@ -104,7 +111,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onSignOut}
               className="px-4 py-1.5 rounded-full bg-[#c83b5c] hover:bg-[#b12e4e] text-white text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              Sign Out
+              {t.signOut}
             </button>
           ) : route === '/admin' ? (
             <button
@@ -115,17 +122,17 @@ export const Header: React.FC<HeaderProps> = ({
               }}
               className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#FAF6EF] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              View Museum
+              {t.viewMuseum}
             </button>
           ) : (
             <button
               type="button"
               onClick={onToggleMute}
-              aria-label={muted ? 'Unmute music' : 'Mute music'}
+              aria-label={muted ? t.muted : t.music}
               className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#FAF6EF] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{muted ? 'Muted' : 'Music'}</span>
+              <span className="hidden sm:inline">{muted ? t.muted : t.music}</span>
             </button>
           )}
         </div>

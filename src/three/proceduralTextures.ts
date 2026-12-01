@@ -61,6 +61,199 @@ export function createMuseumFloorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function drawAlponaMandala(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  strokeColor: string
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+
+  // Outer scalloped ring
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const petals = 16;
+  for (let i = 0; i < petals; i++) {
+    const a = (i / petals) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    // Scallop arc & rice-paste dot
+    ctx.beginPath();
+    ctx.arc(radius * 0.88, 0, radius * 0.14, -Math.PI * 0.55, Math.PI * 0.55);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(radius * 1.07, 0, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner lotus petal
+    ctx.beginPath();
+    ctx.moveTo(radius * 0.25, 0);
+    ctx.quadraticCurveTo(radius * 0.52, radius * 0.16, radius * 0.72, 0);
+    ctx.quadraticCurveTo(radius * 0.52, -radius * 0.16, radius * 0.25, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Concentric inner rings & center star
+  ctx.lineWidth = 2.5;
+  [0.62, 0.34, 0.14].forEach((r) => {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * r, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.06, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function createBengaliFloorTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich terracotta-red traditional floor base
+  ctx.fillStyle = '#9c3629';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle terracotta tile variation
+  ctx.fillStyle = 'rgba(130, 34, 24, 0.22)';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(256, 256, 256, 256);
+
+  // Warm tile seams
+  ctx.strokeStyle = 'rgba(245, 224, 198, 0.22)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, 510, 510);
+
+  // Rice-paste white Alpona mandala in center & corners
+  const riceWhite = 'rgba(253, 248, 240, 0.9)';
+  drawAlponaMandala(ctx, 256, 256, 154, riceWhite);
+
+  // Corner paisley / kolka dots
+  [
+    [0, 0],
+    [512, 0],
+    [0, 512],
+    [512, 512],
+  ].forEach(([cx, cy]) => {
+    drawAlponaMandala(ctx, cx, cy, 86, 'rgba(253, 248, 240, 0.72)');
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 6);
+  return tex;
+}
+
+export function createAlponaRugTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Deep festive crimson rug
+  ctx.fillStyle = '#8e1b22';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Gold & cream woven border
+  ctx.strokeStyle = '#e0b861';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(18, 18, 476, 476);
+
+  ctx.strokeStyle = '#fcf6ec';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(34, 34, 444, 444);
+
+  drawAlponaMandala(ctx, 256, 256, 178, '#fcf6ec');
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createKulaArtTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+
+  // Bamboo weave ochre base
+  ctx.fillStyle = '#d5a864';
+  ctx.fillRect(0, 0, 256, 320);
+
+  ctx.strokeStyle = 'rgba(135, 86, 36, 0.25)';
+  ctx.lineWidth = 2;
+  for (let y = 0; y < 320; y += 12) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < 256; x += 12) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 320);
+    ctx.stroke();
+  }
+
+  // Sindoor-red traditional border & white alpona lotus
+  ctx.strokeStyle = '#b42029';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(12, 12, 232, 296);
+
+  drawAlponaMandala(ctx, 128, 160, 74, '#fffaf2');
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createRickshawArtTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Traditional Bengali cycle-rickshaw bright painted hood pattern
+  ctx.fillStyle = '#b91c2b';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(0, 20, 256, 26);
+  ctx.fillRect(0, 210, 256, 26);
+
+  ctx.fillStyle = '#15803d';
+  ctx.fillRect(0, 52, 256, 14);
+  ctx.fillRect(0, 190, 256, 14);
+
+  // Decorative lotus blossom & white dots
+  drawAlponaMandala(ctx, 128, 128, 50, '#fef3c7');
+  ctx.fillStyle = '#ffffff';
+  for (let x = 16; x < 256; x += 32) {
+    ctx.beginPath();
+    ctx.arc(x, 33, 5, 0, Math.PI * 2);
+    ctx.arc(x, 223, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createFacadeSignTexture(text: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
