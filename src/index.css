@@ -72,6 +72,53 @@
   animation: driftHeart 6.5s ease-in-out infinite;
 }
 
+@keyframes memoryFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-memory-card {
+  animation: memoryFadeIn 0.48s ease-out forwards;
+}
+
+@keyframes memoryKenBurns {
+  0% {
+    transform: scale(1.0);
+  }
+  100% {
+    transform: scale(1.08);
+  }
+}
+
+.animate-memory-zoom {
+  animation: memoryKenBurns 1.8s ease-out forwards;
+}
+
+@keyframes countdownPop {
+  0% {
+    transform: scale(0.76);
+    opacity: 0;
+  }
+  30% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.0);
+    opacity: 0.96;
+  }
+}
+
+.animate-countdown-pop {
+  animation: countdownPop 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -79,5 +126,10 @@
   .animate-drift-heart {
     animation: none;
     opacity: 0.2;
+  }
+  .animate-memory-card,
+  .animate-memory-zoom,
+  .animate-countdown-pop {
+    animation: none;
   }
 }

@@ -87,6 +87,10 @@ class MuseumAudioEngine {
     osc.stop(startTime + duration + 0.04);
   }
 
+  public unlock(): void {
+    this.ensureContext();
+  }
+
   public startMusic(fadeDurationSec = 0.2): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -168,6 +172,34 @@ class MuseumAudioEngine {
     [659.25, 783.99, 987.77, 1318.51].forEach((f, i) =>
       this.playTone(f, now + i * 0.11, 1.1, 0.08, 'triangle')
     );
+  }
+
+  public playHeartbeat(volumeScale = 0.65, ignoreMusicMute = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (!ignoreMusicMute && this.muted) return;
+
+    const vol = Math.max(0.01, Math.min(1, volumeScale)) * 0.22;
+    const now = ctx.currentTime;
+
+    const triggerThump = (offset: number, startFreq: number, endFreq: number, peak: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(startFreq, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + offset + 0.12);
+      gain.gain.setValueAtTime(0.0001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(peak, now + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.18);
+    };
+
+    // Soft lub-dub
+    triggerThump(0, 68, 42, vol);
+    triggerThump(0.18, 76, 46, vol * 0.78);
   }
 
   public dispose(): void {

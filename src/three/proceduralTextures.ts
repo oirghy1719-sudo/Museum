@@ -586,3 +586,40 @@ export function drawProposalScreenCanvas(
     ctx.fillText(opts.noLabel, noX + noW / 2, noY + noH / 2 + 1);
   }
 }
+
+export function drawSecretBannerCanvas(
+  canvas: HTMLCanvasElement,
+  message: string
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#2a1522');
+  grad.addColorStop(0.5, '#3b1b2d');
+  grad.addColorStop(1, '#23111c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = '#e5be6a';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
+
+  ctx.strokeStyle = 'rgba(229, 190, 106, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(26, 26, w - 52, h - 52);
+
+  drawMiniHeart(ctx, 76, h / 2, 26, '#f47296');
+  drawMiniHeart(ctx, w - 76, h / 2, 26, '#f47296');
+
+  ctx.fillStyle = '#fdf4e7';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const safeMsg = message.trim() || 'You are my favorite person';
+  const fontSize = safeMsg.length > 36 ? 38 : safeMsg.length > 28 ? 44 : 50;
+  ctx.font = `600 ${fontSize}px "Cormorant Garamond", Georgia, serif`;
+  ctx.fillText(safeMsg, w / 2, h / 2, w - 190);
+}
+

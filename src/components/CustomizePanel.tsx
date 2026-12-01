@@ -1,21 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Flower2,
+  HeartPulse,
   Loader2,
   Paintbrush,
+  Pause,
   Play,
   RotateCcw,
   RotateCw,
   Shirt,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { getTranslations } from '../i18n/translations';
 import {
   AvatarOutfit,
   DecorItemType,
+  extractYouTubeVideoId,
   LanguageCode,
   MuseumCustomization,
   RoomId,
@@ -27,10 +33,14 @@ interface CustomizePanelProps {
   customization: MuseumCustomization;
   selectedDecorId: string | null;
   isLoggedIn: boolean;
+  muted: boolean;
+  musicPaused: boolean;
   savingToSupabase: boolean;
   saveFeedback: string | null;
   onClose: () => void;
   onChange: (updater: (prev: MuseumCustomization) => MuseumCustomization) => void;
+  onToggleMute: () => void;
+  onTogglePauseMusic: () => void;
   onAddDecor: (type: DecorItemType) => void;
   onSelectDecor: (id: string | null) => void;
   onRotateDecor: (id: string, deltaRad: number) => void;
@@ -58,10 +68,14 @@ export const CustomizePanel: React.FC<CustomizePanelProps> = ({
   customization,
   selectedDecorId,
   isLoggedIn,
+  muted,
+  musicPaused,
   savingToSupabase,
   saveFeedback,
   onClose,
   onChange,
+  onToggleMute,
+  onTogglePauseMusic,
   onAddDecor,
   onSelectDecor,
   onRotateDecor,
@@ -71,9 +85,42 @@ export const CustomizePanel: React.FC<CustomizePanelProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<CustomizeTab>('general');
   const [selectedRoom, setSelectedRoom] = useState<RoomId>('foyer');
+  const [canEditSong, setCanEditSong] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash.includes('#edit')
+  );
+  const [ytInput, setYtInput] = useState<string>(
+    () => `https://youtu.be/${customization.youtubeVideoId}`
+  );
+  const [ytError, setYtError] = useState<string | null>(null);
   const t = getTranslations(customization.language);
 
+  useEffect(() => {
+    const checkHash = () => {
+      setCanEditSong(window.location.hash.includes('#edit'));
+    };
+    window.addEventListener('hashchange', checkHash);
+    return () => window.removeEventListener('hashchange', checkHash);
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      setYtInput(`https://youtu.be/${customization.youtubeVideoId}`);
+      setYtError(null);
+      setCanEditSong(window.location.hash.includes('#edit'));
+    }
+  }, [open, customization.youtubeVideoId]);
+
   if (!open) return null;
+
+  const handleApplyYoutubeLink = () => {
+    const extracted = extractYouTubeVideoId(ytInput);
+    if (!extracted) {
+      setYtError(t.youtubeInvalid);
+      return;
+    }
+    setYtError(null);
+    onChange((prev) => ({ ...prev, youtubeVideoId: extracted }));
+  };
 
   const setLanguage = (lang: LanguageCode) => {
     onChange((prev) => ({ ...prev, language: lang }));
@@ -252,6 +299,128 @@ export const CustomizePanel: React.FC<CustomizePanelProps> = ({
                 </div>
               </div>
 
+              <div>
+                <p className="text-xs font-semibold text-[#4A433C] mb-1.5">
+                  {t.effectsSoundLabel}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      effectsMuted: !prev.effectsMuted,
+                    }))
+                  }
+                  className={`min-h-[40px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    customization.effectsMuted
+                      ? 'border-[#DFD7C8] bg-white text-[#6E655B]'
+                      : 'border-[#c83b5c] bg-[#fdf2f4] text-[#c83b5c]'
+                  }`}
+                >
+                  <HeartPulse className="w-3.5 h-3.5" />
+                  <span>
+                    {customization.effectsMuted ? t.effectsMuted : t.effectsActive}
+                  </span>
+                </button>
+              </div>
+
+              {/* Music Section (Mute, Pause/Resume, Volume Slider, and #edit-only YouTube Link field) */}
+              <div className="pt-3 border-t border-[#EAE2D6] space-y-3">
+                <p className="text-xs font-semibold text-[#4A433C]">
+                  {t.musicSectionLabel}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      muted
+                        ? 'border-[#DFD7C8] bg-white text-[#6E655B]'
+                        : 'border-[#c83b5c] bg-[#fdf2f4] text-[#c83b5c]'
+                    }`}
+                  >
+                    {muted ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{muted ? t.muted : t.music}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onTogglePauseMusic}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#DFD7C8] bg-white hover:bg-[#f7f3eb] text-xs font-semibold text-[#181617] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    {musicPaused ? (
+                      <Play className="w-3.5 h-3.5 text-[#c83b5c]" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5 text-[#c83b5c]" />
+                    )}
+                    <span>{musicPaused ? t.resumeMusic : t.pauseMusic}</span>
+                  </button>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs text-[#5B534B] mb-1">
+                    <span>{t.musicVolumeLabel}</span>
+                    <span className="tabular-nums font-semibold text-[#181617]">
+                      {customization.musicVolume}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={customization.musicVolume}
+                    aria-label={t.musicVolumeLabel}
+                    onChange={(e) => {
+                      const nextVol = Number(e.target.value);
+                      onChange((prev) => ({ ...prev, musicVolume: nextVol }));
+                    }}
+                    className="w-full accent-[#c83b5c] cursor-pointer"
+                  />
+                </div>
+
+                {canEditSong && (
+                  <div className="space-y-1.5 pt-1">
+                    <label
+                      htmlFor="cust-youtube-link"
+                      className="block text-xs font-semibold text-[#4A433C]"
+                    >
+                      {t.youtubeLinkLabel}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="cust-youtube-link"
+                        type="text"
+                        value={ytInput}
+                        placeholder={t.youtubeLinkPlaceholder}
+                        onChange={(e) => setYtInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyYoutubeLink();
+                          }
+                        }}
+                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#D8CFC0] bg-white text-xs text-[#181617] focus:outline-none focus:border-[#c83b5c]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyYoutubeLink}
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#181718] hover:bg-[#2d2b2d] text-white text-xs font-semibold cursor-pointer transition-colors shrink-0"
+                      >
+                        {t.youtubeApply}
+                      </button>
+                    </div>
+                    {ytError && (
+                      <p className="text-[11px] text-rose-700 font-medium">{ytError}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="pt-2 border-t border-[#EAE2D6] flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
@@ -361,6 +530,58 @@ export const CustomizePanel: React.FC<CustomizePanelProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Per-room Star Ceiling Toggle */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(customization.starCeilings?.[selectedRoom])}
+                  onClick={() =>
+                    onChange((prev) => ({
+                      ...prev,
+                      starCeilings: {
+                        ...prev.starCeilings,
+                        [selectedRoom]: !prev.starCeilings?.[selectedRoom],
+                      },
+                    }))
+                  }
+                  className={`w-full mt-2 p-3 rounded-xl border text-left flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                    customization.starCeilings?.[selectedRoom]
+                      ? 'border-[#334173] bg-[#161c36] text-[#fbf8f3]'
+                      : 'border-[#DFD7C8] bg-white hover:bg-[#f7f3eb] text-[#181617]'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Sparkles
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        customization.starCeilings?.[selectedRoom]
+                          ? 'text-[#f6d57a]'
+                          : 'text-[#9b8558]'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold">{t.starCeilingLabel}</p>
+                      <p
+                        className={`text-[11px] mt-0.5 ${
+                          customization.starCeilings?.[selectedRoom]
+                            ? 'text-[#c9d2f0]'
+                            : 'text-[#6E655B]'
+                        }`}
+                      >
+                        {t.starCeilingDesc}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`w-10 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                      customization.starCeilings?.[selectedRoom]
+                        ? 'bg-[#f6d57a] justify-end'
+                        : 'bg-[#d8cfc0] justify-start'
+                    }`}
+                  >
+                    <span className="w-4 h-4 rounded-full bg-[#181617] shadow-xs" />
+                  </span>
+                </button>
               </div>
 
               {/* Add Bengali Decoration Items */}

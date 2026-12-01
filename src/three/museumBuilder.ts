@@ -4,9 +4,11 @@ import {
   MemoryRecord,
   PlacedDecorItem,
   RoomId,
+  RoomStarCeilingsMap,
   RoomThemesMap,
 } from '../types/museum';
 import type { BengaliAssetKit } from './bengaliProps';
+import type { StarCeilingSystem } from './starCeiling';
 import {
   createFacadeSignTexture,
   createFallbackMemoryTexture,
@@ -14,6 +16,7 @@ import {
   createMuseumFloorTexture,
   createPlacardTexture,
   drawProposalScreenCanvas,
+  drawSecretBannerCanvas,
   ProposalScreenOptions,
 } from './proceduralTextures';
 
@@ -22,6 +25,12 @@ export interface ExhibitStop {
   memory: MemoryRecord;
   walkPos: THREE.Vector3;
   walkYaw: number;
+}
+
+export interface FrameTargetInfo {
+  memoryId: string;
+  index: number;
+  pos: THREE.Vector3;
 }
 
 export interface MuseumSceneHandles {
@@ -33,12 +42,27 @@ export interface MuseumSceneHandles {
   proposalScreenMesh: THREE.Mesh;
   proposalPosition: THREE.Vector3;
   exhibitStops: ExhibitStop[];
+  frameTargets: FrameTargetInfo[];
   walkableBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  secretDoorPos: THREE.Vector3;
+  secretRoomCenter: THREE.Vector3;
+  secretRoomBounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    doorZ: number;
+    doorHalfWidth: number;
+  };
   decorGroup: THREE.Group;
   updateMuseumTitle: (title: string) => void;
   updateProposalScreen: (opts: ProposalScreenOptions) => void;
   applyRoomThemes: (themes: RoomThemesMap) => Promise<void>;
+  applyStarCeilings: (starCeilings: RoomStarCeilingsMap) => Promise<void>;
   syncDecorItems: (items: PlacedDecorItem[], selectedId: string | null) => Promise<void>;
+  setActiveProximityFrame: (index: number | null, pulseIntensity: number) => void;
+  setSecretUnlocked: (unlocked: boolean) => void;
+  updateSecretBanner: (message: string) => void;
   burstHearts: (origin: THREE.Vector3, count?: number) => void;
   updateParticles: (
     dt: number,
@@ -268,6 +292,11 @@ export function buildVideoMuseumScene(
   const insideCenterZ = (doorZ + backWallZ) / 2;
 
   // Bright, airy warm-white perimeter walls + gold skirting & crown trims
+  const secretDoorZ = Math.min(doorZ - 2.8, startGalleryZ + 2.8);
+  const doorHalfGap = 1.05;
+  const secretGapMin = secretDoorZ - doorHalfGap;
+  const secretGapMax = secretDoorZ + doorHalfGap;
+
   const leftWall = new THREE.Mesh(
     track(new THREE.BoxGeometry(0.35, wallHeight, insideLen)),
     warmWallMat
@@ -275,12 +304,29 @@ export function buildVideoMuseumScene(
   leftWall.position.set(-hallWidth / 2, wallHeight / 2, insideCenterZ);
   scene.add(leftWall);
 
-  const rightWall = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.35, wallHeight, insideLen)),
+  // Split right wall around the Golden Secret Door opening
+  const rightSegBackLen = Math.max(0.5, secretGapMin - backWallZ);
+  const rightWallBack = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.35, wallHeight, rightSegBackLen)),
     warmWallMat
   );
-  rightWall.position.set(hallWidth / 2, wallHeight / 2, insideCenterZ);
-  scene.add(rightWall);
+  rightWallBack.position.set(hallWidth / 2, wallHeight / 2, (backWallZ + secretGapMin) / 2);
+  scene.add(rightWallBack);
+
+  const rightSegFrontLen = Math.max(0.5, doorZ - secretGapMax);
+  const rightWallFront = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.35, wallHeight, rightSegFrontLen)),
+    warmWallMat
+  );
+  rightWallFront.position.set(hallWidth / 2, wallHeight / 2, (secretGapMax + doorZ) / 2);
+  scene.add(rightWallFront);
+
+  const secretDoorLintel = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.35, wallHeight - 3.05, doorHalfGap * 2)),
+    warmWallMat
+  );
+  secretDoorLintel.position.set(hallWidth / 2, 3.05 + (wallHeight - 3.05) / 2, secretDoorZ);
+  scene.add(secretDoorLintel);
 
   const backWall = new THREE.Mesh(
     track(new THREE.BoxGeometry(hallWidth + 0.4, wallHeight, 0.4)),
@@ -290,21 +336,40 @@ export function buildVideoMuseumScene(
   scene.add(backWall);
 
   // Soft gold skirting boards & upper wall trims
-  [-hallWidth / 2 + 0.19, hallWidth / 2 - 0.19].forEach((wx) => {
-    const skirt = new THREE.Mesh(
-      track(new THREE.BoxGeometry(0.05, 0.16, insideLen)),
-      goldTrimMat
-    );
-    skirt.position.set(wx, 0.08, insideCenterZ);
-    scene.add(skirt);
+  const leftSkirt = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.05, 0.16, insideLen)),
+    goldTrimMat
+  );
+  leftSkirt.position.set(-hallWidth / 2 + 0.19, 0.08, insideCenterZ);
+  scene.add(leftSkirt);
 
-    const rail = new THREE.Mesh(
-      track(new THREE.BoxGeometry(0.05, 0.06, insideLen)),
-      goldTrimMat
-    );
-    rail.position.set(wx, 3.65, insideCenterZ);
-    scene.add(rail);
-  });
+  const leftRail = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.05, 0.06, insideLen)),
+    goldTrimMat
+  );
+  leftRail.position.set(-hallWidth / 2 + 0.19, 3.65, insideCenterZ);
+  scene.add(leftRail);
+
+  const rightRail = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.05, 0.06, insideLen)),
+    goldTrimMat
+  );
+  rightRail.position.set(hallWidth / 2 - 0.19, 3.65, insideCenterZ);
+  scene.add(rightRail);
+
+  const rightSkirtBack = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.05, 0.16, rightSegBackLen)),
+    goldTrimMat
+  );
+  rightSkirtBack.position.set(hallWidth / 2 - 0.19, 0.08, (backWallZ + secretGapMin) / 2);
+  scene.add(rightSkirtBack);
+
+  const rightSkirtFront = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.05, 0.16, rightSegFrontLen)),
+    goldTrimMat
+  );
+  rightSkirtFront.position.set(hallWidth / 2 - 0.19, 0.08, (secretGapMax + doorZ) / 2);
+  scene.add(rightSkirtFront);
 
   // Back wall blush accent panel
   const backBlush = new THREE.Mesh(
@@ -314,14 +379,26 @@ export function buildVideoMuseumScene(
   backBlush.position.set(0, 2.05, backWallZ + 0.22);
   scene.add(backBlush);
 
-  // Bright ivory ceiling
-  const ceiling = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(hallWidth, insideLen)),
-    ceilingMat
-  );
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, wallHeight, insideCenterZ);
-  scene.add(ceiling);
+  // Per-room ceiling panels so each room can independently switch to Star Ceiling
+  const roomRanges: Record<RoomId, { zMin: number; zMax: number }> = {
+    foyer: { zMin: startGalleryZ + 2.4, zMax: doorZ },
+    gallery: { zMin: proposalZ + 3.4, zMax: startGalleryZ + 2.4 },
+    sanctuary: { zMin: backWallZ, zMax: proposalZ + 3.4 },
+  };
+  const roomCeilingMeshes = new Map<RoomId, THREE.Mesh>();
+  (['foyer', 'gallery', 'sanctuary'] as RoomId[]).forEach((rid) => {
+    const r = roomRanges[rid];
+    const len = Math.max(1, r.zMax - r.zMin);
+    const mid = (r.zMin + r.zMax) / 2;
+    const cMesh = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(hallWidth, len)),
+      ceilingMat
+    );
+    cMesh.rotation.x = Math.PI / 2;
+    cMesh.position.set(0, wallHeight, mid);
+    scene.add(cMesh);
+    roomCeilingMeshes.set(rid, cMesh);
+  });
 
   // Subtle warm ceiling point lights & arched side windows with soft light rays
   const windowGlassMat = track(
@@ -343,6 +420,7 @@ export function buildVideoMuseumScene(
     scene.add(pLight);
 
     [-1, 1].forEach((side) => {
+      if (side === 1 && Math.abs(z - secretDoorZ) < 2.2) return;
       const wx = side * (hallWidth / 2 - 0.19);
       const winFrame = new THREE.Mesh(
         track(new THREE.BoxGeometry(0.06, 2.0, 1.15)),
@@ -503,8 +581,15 @@ export function buildVideoMuseumScene(
   const texLoader = new THREE.TextureLoader();
   texLoader.setCrossOrigin('anonymous');
   const exhibitStops: ExhibitStop[] = [];
+  const frameTargets: FrameTargetInfo[] = [];
+  const frameGlowMats: THREE.MeshBasicMaterial[] = [];
+
+  // Shared roving PointLight for heartbeat frame pulse (mobile-friendly single light)
+  const proximityGlowLight = new THREE.PointLight('#ffdfaa', 0, 4.4, 1.5);
+  scene.add(proximityGlowLight);
 
   const frameOuterGeo = track(new THREE.BoxGeometry(2.05, 1.55, 0.08));
+  const frameHaloGeo = track(new THREE.PlaneGeometry(2.42, 1.92));
   const frameMatteGeo = track(new THREE.PlaneGeometry(1.9, 1.4));
   const photoPlaneGeo = track(new THREE.PlaneGeometry(1.72, 1.22));
   const fixtureBarGeo = track(new THREE.BoxGeometry(0.55, 0.036, 0.06));
@@ -559,6 +644,20 @@ export function buildVideoMuseumScene(
     const frameGroup = new THREE.Group();
     frameGroup.position.set(xPos, 1.92, mountZ);
     scene.add(frameGroup);
+
+    const haloMat = track(
+      new THREE.MeshBasicMaterial({
+        color: '#ffdf9e',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const haloMesh = new THREE.Mesh(frameHaloGeo, haloMat);
+    haloMesh.position.z = -0.008;
+    frameGroup.add(haloMesh);
+    frameGlowMats.push(haloMat);
 
     const borderMat = idx % 2 === 0 ? goldTrimMat : woodFrameMat;
     const outerFrame = new THREE.Mesh(frameOuterGeo, borderMat);
@@ -649,6 +748,11 @@ export function buildVideoMuseumScene(
       walkPos: new THREE.Vector3(xPos, 0, mountZ + 2.35),
       walkYaw: 0,
     });
+    frameTargets.push({
+      memoryId: mem.id,
+      index: idx,
+      pos: new THREE.Vector3(xPos, 1.92, mountZ + 0.65),
+    });
   });
 
   // Proposal Sanctuary at the far end
@@ -698,12 +802,233 @@ export function buildVideoMuseumScene(
   proposalScreenMesh.layers.enable(1);
   scene.add(proposalScreenMesh);
 
-  // Lazy-loaded Bengali Room Overlays & Placeable Decor Manager
-  const roomRanges: Record<RoomId, { zMin: number; zMax: number }> = {
-    foyer: { zMin: startGalleryZ + 2.4, zMax: doorZ - 0.1 },
-    gallery: { zMin: proposalZ + 3.4, zMax: startGalleryZ + 2.4 },
-    sanctuary: { zMin: backWallZ + 0.25, zMax: proposalZ + 3.4 },
+  // Golden Secret Door & Hidden Secret Room (East Wall, unlocked at 100% Love Meter)
+  const secretRoomDepth = 6.6;
+  const secretRoomWidth = 5.4;
+  const secretRoomXMin = hallWidth / 2;
+  const secretRoomXMax = hallWidth / 2 + secretRoomDepth;
+  const secretRoomZMin = secretDoorZ - secretRoomWidth / 2;
+  const secretRoomZMax = secretDoorZ + secretRoomWidth / 2;
+  const secretRoomCenter = new THREE.Vector3(
+    hallWidth / 2 + 2.45,
+    0,
+    secretDoorZ
+  );
+  const secretDoorPos = new THREE.Vector3(hallWidth / 2 - 1.15, 0, secretDoorZ);
+
+  const secretDoorFrameMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#e5bc5b',
+      emissive: '#6e4d12',
+      emissiveIntensity: 0.25,
+      roughness: 0.28,
+      metalness: 0.85,
+    })
+  );
+  const secretDoorPanelMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#d9ae4e',
+      emissive: '#4f350a',
+      emissiveIntensity: 0.2,
+      roughness: 0.3,
+      metalness: 0.8,
+    })
+  );
+
+  // Ornate doorway arch frame on east wall
+  [-doorHalfGap, doorHalfGap].forEach((dz) => {
+    const jamb = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.44, 3.12, 0.14)),
+      secretDoorFrameMat
+    );
+    jamb.position.set(hallWidth / 2, 1.56, secretDoorZ + dz);
+    scene.add(jamb);
+  });
+  const doorArchTop = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.46, 0.16, doorHalfGap * 2 + 0.22)),
+    secretDoorFrameMat
+  );
+  doorArchTop.position.set(hallWidth / 2, 3.08, secretDoorZ);
+  scene.add(doorArchTop);
+
+  // Hinged Golden Door (swings open into Secret Room when unlocked)
+  const goldenDoorPivot = new THREE.Group();
+  goldenDoorPivot.position.set(hallWidth / 2, 0, secretDoorZ - 0.98);
+  scene.add(goldenDoorPivot);
+
+  const goldenDoorPanel = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.1, 2.98, 1.94)),
+    secretDoorPanelMat
+  );
+  goldenDoorPanel.position.set(0, 1.49, 0.97);
+  goldenDoorPanel.userData.isSecretDoor = true;
+  goldenDoorPanel.layers.enable(1);
+  goldenDoorPivot.add(goldenDoorPanel);
+
+  const doorHeartBadge = new THREE.Mesh(
+    track(new THREE.OctahedronGeometry(0.18, 0)),
+    track(
+      new THREE.MeshStandardMaterial({
+        color: '#ff6b91',
+        emissive: '#a81f47',
+        emissiveIntensity: 0.55,
+        roughness: 0.25,
+        metalness: 0.5,
+      })
+    )
+  );
+  doorHeartBadge.position.set(-0.08, 1.55, 0.97);
+  doorHeartBadge.userData.isSecretDoor = true;
+  doorHeartBadge.layers.enable(1);
+  goldenDoorPivot.add(doorHeartBadge);
+
+  const secretDoorLight = new THREE.PointLight('#ffd87a', 0.12, 6.5, 1.6);
+  secretDoorLight.position.set(hallWidth / 2 - 0.85, 2.5, secretDoorZ);
+  scene.add(secretDoorLight);
+
+  // Secret Room Interior (plum-rose velvet chamber + banner + 3D heart light show)
+  const secretWallMat = track(
+    new THREE.MeshStandardMaterial({ color: '#261420', roughness: 0.84 })
+  );
+  const secretFloorMat = track(
+    new THREE.MeshStandardMaterial({ color: '#1b0f17', roughness: 0.45, metalness: 0.12 })
+  );
+
+  const secretFloor = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(secretRoomDepth, secretRoomWidth)),
+    secretFloorMat
+  );
+  secretFloor.rotation.x = -Math.PI / 2;
+  secretFloor.position.set((secretRoomXMin + secretRoomXMax) / 2, 0.005, secretDoorZ);
+  scene.add(secretFloor);
+
+  const secretCeiling = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(secretRoomDepth, secretRoomWidth)),
+    secretWallMat
+  );
+  secretCeiling.rotation.x = Math.PI / 2;
+  secretCeiling.position.set((secretRoomXMin + secretRoomXMax) / 2, wallHeight, secretDoorZ);
+  scene.add(secretCeiling);
+
+  const secretEastWall = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.3, wallHeight, secretRoomWidth + 0.3)),
+    secretWallMat
+  );
+  secretEastWall.position.set(secretRoomXMax, wallHeight / 2, secretDoorZ);
+  scene.add(secretEastWall);
+
+  [secretRoomZMin, secretRoomZMax].forEach((sz) => {
+    const sSideWall = new THREE.Mesh(
+      track(new THREE.BoxGeometry(secretRoomDepth, wallHeight, 0.28)),
+      secretWallMat
+    );
+    sSideWall.position.set((secretRoomXMin + secretRoomXMax) / 2, wallHeight / 2, sz);
+    scene.add(sSideWall);
+  });
+
+  // Glowing Secret Message Banner on East End Wall
+  const secretBannerCanvas = document.createElement('canvas');
+  secretBannerCanvas.width = 1024;
+  secretBannerCanvas.height = 320;
+  drawSecretBannerCanvas(secretBannerCanvas, 'You are my favorite person');
+  const secretBannerTex = track(new THREE.CanvasTexture(secretBannerCanvas));
+  secretBannerTex.colorSpace = THREE.SRGBColorSpace;
+  secretBannerTex.anisotropy = Math.min(maxAnisotropy, 8);
+
+  const secretBannerFrame = new THREE.Mesh(
+    track(new THREE.BoxGeometry(0.08, 1.56, 4.4)),
+    goldTrimMat
+  );
+  secretBannerFrame.position.set(secretRoomXMax - 0.18, 2.65, secretDoorZ);
+  scene.add(secretBannerFrame);
+
+  const secretBannerMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(4.2, 1.36)),
+    track(new THREE.MeshBasicMaterial({ map: secretBannerTex }))
+  );
+  secretBannerMesh.rotation.y = -Math.PI / 2;
+  secretBannerMesh.position.set(secretRoomXMax - 0.23, 2.65, secretDoorZ);
+  scene.add(secretBannerMesh);
+
+  // 3D Heart-Shaped Light Show inside the Secret Room
+  const heartShowGroup = new THREE.Group();
+  heartShowGroup.position.set(hallWidth / 2 + 4.4, 1.35, secretDoorZ);
+  heartShowGroup.rotation.y = -Math.PI / 2;
+  scene.add(heartShowGroup);
+
+  const lightOrbGeo = track(new THREE.SphereGeometry(0.068, 10, 10));
+  const heartShowOrbs: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    phase: number;
+    basePos: THREE.Vector3;
+  }> = [];
+
+  const orbCount = 28;
+  for (let i = 0; i < orbCount; i++) {
+    const t = (i / orbCount) * Math.PI * 2;
+    const hx = 16 * Math.pow(Math.sin(t), 3);
+    const hy =
+      13 * Math.cos(t) -
+      5 * Math.cos(2 * t) -
+      2 * Math.cos(3 * t) -
+      Math.cos(4 * t);
+    const basePos = new THREE.Vector3(hx * 0.055, hy * 0.055 + 0.15, 0);
+    const mat = track(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(1.4, 0.55, 0.78),
+      })
+    );
+    const orb = new THREE.Mesh(lightOrbGeo, mat);
+    orb.position.copy(basePos);
+    heartShowGroup.add(orb);
+    heartShowOrbs.push({ mesh: orb, mat, phase: t, basePos });
+  }
+
+  const secretRoomLight = new THREE.PointLight('#ff9ebb', 0.95, 10, 1.5);
+  secretRoomLight.position.set(hallWidth / 2 + 3.6, 3.4, secretDoorZ);
+  scene.add(secretRoomLight);
+
+  let secretUnlocked = false;
+
+  // Lazy-loaded Star Ceiling & Bengali Room Overlays & Placeable Decor Manager
+  let starCeilingSystem: StarCeilingSystem | null = null;
+  let starCeilingPromise: Promise<typeof import('./starCeiling')> | null = null;
+  let currentStarCeilings: RoomStarCeilingsMap = {
+    foyer: false,
+    gallery: false,
+    sanctuary: false,
   };
+
+  const applyStarCeilings = async (starCeilings: RoomStarCeilingsMap) => {
+    currentStarCeilings = starCeilings;
+    const anyStar = Boolean(
+      starCeilings.foyer || starCeilings.gallery || starCeilings.sanctuary
+    );
+
+    (['foyer', 'gallery', 'sanctuary'] as RoomId[]).forEach((rid) => {
+      const mesh = roomCeilingMeshes.get(rid);
+      if (mesh) {
+        mesh.visible = !starCeilings[rid];
+      }
+    });
+
+    if (anyStar && !starCeilingSystem) {
+      if (!starCeilingPromise) {
+        starCeilingPromise = import('./starCeiling');
+      }
+      const mod = await starCeilingPromise;
+      if (!starCeilingSystem) {
+        starCeilingSystem = mod.createStarCeilingSystem(
+          roomRanges,
+          hallWidth,
+          wallHeight
+        );
+        scene.add(starCeilingSystem.group);
+      }
+    }
+  };
+
   const roomOverlayRoot = new THREE.Group();
   scene.add(roomOverlayRoot);
   const roomOverlayMap = new Map<RoomId, THREE.Group>();
@@ -953,11 +1278,22 @@ export function buildVideoMuseumScene(
     proposalScreenMesh,
     proposalPosition,
     exhibitStops,
+    frameTargets,
     walkableBounds: {
       minX: -hallWidth / 2 + 0.85,
       maxX: hallWidth / 2 - 0.85,
       minZ: backWallZ + 1.4,
       maxZ: doorZ + 3.0,
+    },
+    secretDoorPos,
+    secretRoomCenter,
+    secretRoomBounds: {
+      minX: secretRoomXMin - 0.4,
+      maxX: secretRoomXMax - 0.85,
+      minZ: secretRoomZMin + 0.75,
+      maxZ: secretRoomZMax - 0.75,
+      doorZ: secretDoorZ,
+      doorHalfWidth: 0.72,
     },
     decorGroup,
     updateMuseumTitle: (title: string) => {
@@ -971,13 +1307,74 @@ export function buildVideoMuseumScene(
       screenTex.needsUpdate = true;
     },
     applyRoomThemes,
+    applyStarCeilings,
     syncDecorItems,
+    setActiveProximityFrame: (index: number | null, pulseIntensity: number) => {
+      for (let i = 0; i < frameGlowMats.length; i++) {
+        frameGlowMats[i].opacity = i === index ? 0.36 * pulseIntensity : 0;
+      }
+      if (index !== null && frameTargets[index]) {
+        const ft = frameTargets[index];
+        proximityGlowLight.position.set(ft.pos.x, ft.pos.y, ft.pos.z);
+        proximityGlowLight.intensity = 0.95 * pulseIntensity;
+      } else {
+        proximityGlowLight.intensity = 0;
+      }
+    },
+    setSecretUnlocked: (unlocked: boolean) => {
+      secretUnlocked = unlocked;
+    },
+    updateSecretBanner: (message: string) => {
+      drawSecretBannerCanvas(secretBannerCanvas, message);
+      secretBannerTex.needsUpdate = true;
+    },
     burstHearts: (origin, count = 42) => {
       for (let i = 0; i < count; i++) {
         spawnHeart(origin);
       }
     },
     updateParticles: (dt, elapsed, heartOrigin, petalOrigin) => {
+      // Star ceiling update (only active when lazy-loaded)
+      if (starCeilingSystem) {
+        starCeilingSystem.update(dt, elapsed, currentStarCeilings);
+      }
+
+      // Golden Secret Door smooth swing + warm gold glow when unlocked
+      const targetGoldenDoor = secretUnlocked ? -1.52 : 0;
+      goldenDoorPivot.rotation.y = THREE.MathUtils.damp(
+        goldenDoorPivot.rotation.y,
+        targetGoldenDoor,
+        3.2,
+        dt
+      );
+      const doorGlowTarget = secretUnlocked
+        ? 0.95 + Math.sin(elapsed * 2.6) * 0.25
+        : 0.12;
+      secretDoorLight.intensity = THREE.MathUtils.damp(
+        secretDoorLight.intensity,
+        doorGlowTarget,
+        4,
+        dt
+      );
+      secretDoorFrameMat.emissiveIntensity = secretUnlocked
+        ? 0.55 + Math.sin(elapsed * 2.6) * 0.2
+        : 0.18;
+
+      // Heart-Shaped Light Show inside the Secret Room
+      const showWave = elapsed * 2.2;
+      for (let i = 0; i < heartShowOrbs.length; i++) {
+        const orb = heartShowOrbs[i];
+        const wave = 0.5 + 0.5 * Math.sin(showWave - orb.phase * 2.0);
+        const s = 0.78 + wave * 0.55;
+        orb.mesh.scale.setScalar(s);
+        orb.mat.color.setRGB(
+          1.15 + wave * 0.45,
+          0.42 + wave * 0.62,
+          0.62 + wave * 0.36
+        );
+      }
+      secretRoomLight.intensity = 0.85 + Math.sin(elapsed * 2.2) * 0.25;
+
       if (heartOrigin) {
         emitTimer += dt;
         if (emitTimer > 0.1) {
@@ -1044,6 +1441,10 @@ export function buildVideoMuseumScene(
     dispose: () => {
       for (const d of disposables) {
         d.dispose();
+      }
+      if (starCeilingSystem) {
+        starCeilingSystem.dispose();
+        starCeilingSystem = null;
       }
       if (bengaliKit) {
         bengaliKit.dispose();

@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { museumAudio } from '../audio/museumAudio';
 import { getTranslations } from '../i18n/translations';
 import {
   ArticulatedAvatar,
@@ -18,7 +19,7 @@ import { createContactShadowTexture } from '../three/proceduralTextures';
 import { MemoryRecord, MuseumCustomization } from '../types/museum';
 
 export interface TourTargetRequest {
-  type: 'exhibit' | 'proposal' | 'reset';
+  type: 'exhibit' | 'proposal' | 'reset' | 'secret_room';
   index?: number;
   nonce: number;
 }
@@ -31,9 +32,12 @@ interface MuseumViewportProps {
   selectedDecorId: string | null;
   noCount: number;
   accepted: boolean;
+  secretUnlocked: boolean;
   joystickVecRef: React.MutableRefObject<{ x: number; y: number }>;
   tourRequest: TourTargetRequest | null;
   onSelectMemoryIndex: (index: number) => void;
+  onVisitFrame: (memoryId: string) => void;
+  onClickSecretDoor: () => void;
   onReachProposalZone: () => void;
   onOpenProposalModal: () => void;
   onIntroDoorOpen: () => void;
@@ -71,6 +75,65 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+function clampInsideMuseumXZ(
+  prevX: number,
+  nextX: number,
+  nextZ: number,
+  b: { minX: number; maxX: number; minZ: number; maxZ: number },
+  sb: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    doorZ: number;
+    doorHalfWidth: number;
+  },
+  secretUnlocked: boolean
+): { x: number; z: number } {
+  if (!secretUnlocked) {
+    return {
+      x: THREE.MathUtils.clamp(nextX, b.minX, b.maxX),
+      z: THREE.MathUtils.clamp(nextZ, b.minZ, b.maxZ),
+    };
+  }
+
+  const inDoorwayCorridor = Math.abs(nextZ - sb.doorZ) <= sb.doorHalfWidth;
+  if (prevX > b.maxX + 0.25) {
+    // Currently in doorway or secret room
+    if (nextX < b.maxX + 0.35 && !inDoorwayCorridor) {
+      return {
+        x: THREE.MathUtils.clamp(nextX, sb.minX + 0.35, sb.maxX),
+        z: THREE.MathUtils.clamp(nextZ, sb.minZ, sb.maxZ),
+      };
+    }
+    if (nextX >= b.maxX + 0.35 && nextX <= sb.minX + 0.35) {
+      return {
+        x: nextX,
+        z: THREE.MathUtils.clamp(nextZ, sb.doorZ - sb.doorHalfWidth, sb.doorZ + sb.doorHalfWidth),
+      };
+    }
+    return {
+      x: THREE.MathUtils.clamp(nextX, b.minX, sb.maxX),
+      z:
+        nextX > sb.minX + 0.35
+          ? THREE.MathUtils.clamp(nextZ, sb.minZ, sb.maxZ)
+          : THREE.MathUtils.clamp(nextZ, b.minZ, b.maxZ),
+    };
+  }
+
+  // Currently in main hall
+  if (nextX > b.maxX && inDoorwayCorridor) {
+    return {
+      x: THREE.MathUtils.clamp(nextX, b.minX, sb.maxX),
+      z: THREE.MathUtils.clamp(nextZ, sb.doorZ - sb.doorHalfWidth, sb.doorZ + sb.doorHalfWidth),
+    };
+  }
+  return {
+    x: THREE.MathUtils.clamp(nextX, b.minX, b.maxX),
+    z: THREE.MathUtils.clamp(nextZ, b.minZ, b.maxZ),
+  };
+}
+
 export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   customization,
   memories,
@@ -79,9 +142,12 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   selectedDecorId,
   noCount,
   accepted,
+  secretUnlocked,
   joystickVecRef,
   tourRequest,
   onSelectMemoryIndex,
+  onVisitFrame,
+  onClickSecretDoor,
   onReachProposalZone,
   onOpenProposalModal,
   onIntroDoorOpen,
@@ -100,8 +166,12 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   const memoriesRef = useRef<MemoryRecord[]>(memories);
   const customRef = useRef<MuseumCustomization>(customization);
   const selectedDecorRef = useRef<string | null>(selectedDecorId);
+  const secretUnlockedRef = useRef<boolean>(secretUnlocked);
+  const visitedFrameSentRef = useRef<Set<string>>(new Set());
   const callbacksRef = useRef({
     onSelectMemoryIndex,
+    onVisitFrame,
+    onClickSecretDoor,
     onReachProposalZone,
     onOpenProposalModal,
     onIntroDoorOpen,
@@ -116,8 +186,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   memoriesRef.current = memories;
   customRef.current = customization;
   selectedDecorRef.current = selectedDecorId;
+  secretUnlockedRef.current = secretUnlocked;
   callbacksRef.current = {
     onSelectMemoryIndex,
+    onVisitFrame,
+    onClickSecretDoor,
     onReachProposalZone,
     onOpenProposalModal,
     onIntroDoorOpen,
@@ -199,12 +272,30 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     rt.luna.applyOutfit(customization.rightOutfit);
   }, [customization.leftOutfit, customization.rightOutfit]);
 
-  // Lazy-load & apply Room Themes
+  // Lazy-load & apply Room Themes + Star Ceilings + Secret Room sync
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
     void rt.museum.applyRoomThemes(customization.roomThemes);
   }, [customization.roomThemes]);
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    void rt.museum.applyStarCeilings(customization.starCeilings);
+  }, [customization.starCeilings]);
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    rt.museum.setSecretUnlocked(secretUnlocked);
+  }, [secretUnlocked]);
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    rt.museum.updateSecretBanner(t.secretRoomBanner(partnerName));
+  }, [t, partnerName]);
 
   // Lazy-load & sync Placed Decor Items
   useEffect(() => {
@@ -223,7 +314,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       rt.coupleRig.rotation.y = 0;
       savedCouplePos.current.set(0, 0, 8.6);
       savedCoupleYaw.current = 0;
-      rt.camera.position.set(0, 2.05, 20.6);
+      rt.camera.position.set(0, 2.05, 19.6);
       rt.controls.target.set(0, 1.9, 11.4);
       rt.museum.leftDoorPivot.rotation.y = 0;
       rt.museum.rightDoorPivot.rotation.y = 0;
@@ -250,12 +341,34 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           waltzTime: 0,
         };
         rt.flight.active = false;
+      } else if (stage === 'memory_flash' || stage === 'countdown') {
+        const pPos = rt.museum.proposalPosition;
+        rt.flight = {
+          active: true,
+          elapsed: 0,
+          duration: 1.4,
+          fromPos: rt.camera.position.clone(),
+          toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
+          fromTarget: rt.controls.target.clone(),
+          toTarget: new THREE.Vector3(0, 1.45, pPos.z - 1.6),
+        };
+      } else if (stage === 'ring_closeup') {
+        const pPos = rt.museum.proposalPosition;
+        rt.flight = {
+          active: true,
+          elapsed: 0,
+          duration: 1.1,
+          fromPos: rt.camera.position.clone(),
+          toPos: new THREE.Vector3(-0.08, 1.05, pPos.z + 1.15),
+          fromTarget: rt.controls.target.clone(),
+          toTarget: new THREE.Vector3(-0.32, 0.72, pPos.z + 0.08),
+        };
       } else if (stage === 'proposing') {
         const pPos = rt.museum.proposalPosition;
         rt.flight = {
           active: true,
           elapsed: 0,
-          duration: 1.45,
+          duration: 1.1,
           fromPos: rt.camera.position.clone(),
           toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
           fromTarget: rt.controls.target.clone(),
@@ -298,7 +411,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     }
   }, [stage]);
 
-  // Smooth auto-tour & Propose flights
+  // Smooth auto-tour, Secret Room & Propose flights
   useEffect(() => {
     if (!tourRequest) return;
     const rt = runtimeRef.current;
@@ -322,6 +435,21 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           toTarget: new THREE.Vector3(stop.walkPos.x, 1.55, stop.walkPos.z - 1.8),
         };
       }
+    } else if (tourRequest.type === 'secret_room') {
+      const sc = rt.museum.secretRoomCenter;
+      rt.coupleRig.position.copy(sc);
+      rt.coupleRig.rotation.y = -Math.PI * 0.5; // Face east toward Heart Light Show & Banner
+      savedCouplePos.current.copy(sc);
+      savedCoupleYaw.current = -Math.PI * 0.5;
+      rt.flight = {
+        active: true,
+        elapsed: 0,
+        duration: 1.35,
+        fromPos: rt.camera.position.clone(),
+        toPos: new THREE.Vector3(sc.x - 1.65, 1.9, sc.z + 0.65),
+        fromTarget: rt.controls.target.clone(),
+        toTarget: new THREE.Vector3(sc.x + 2.4, 1.68, sc.z),
+      };
     } else if (tourRequest.type === 'proposal') {
       const pPos = rt.museum.proposalPosition;
       rt.coupleRig.position.copy(pPos);
@@ -464,8 +592,13 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       noCount: 0,
     });
 
-    // Apply initial room themes, outfits & decor
+    // Apply initial room themes, star ceilings, secret room state & decor
     void museum.applyRoomThemes(customRef.current.roomThemes);
+    void museum.applyStarCeilings(customRef.current.starCeilings);
+    museum.setSecretUnlocked(secretUnlockedRef.current);
+    museum.updateSecretBanner(
+      currT.secretRoomBanner(customRef.current.partnerName.trim() || 'Partner 2')
+    );
     void museum.syncDecorItems(customRef.current.decorItems, selectedDecorRef.current);
 
     const shadowTex = createContactShadowTexture();
@@ -643,6 +776,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       const hits = raycaster.intersectObjects(scene.children, true);
       if (hits.length > 0) {
         const obj = hits[0].object;
+        if (obj.userData.isSecretDoor) {
+          callbacksRef.current.onClickSecretDoor();
+          return;
+        }
         if (obj.userData.isProposalScreen) {
           callbacksRef.current.onOpenProposalModal();
           return;
@@ -673,6 +810,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     const clock = new THREE.Clock();
     let frameId = 0;
     let disposed = false;
+    let heartbeatTimer = 0.95;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -702,19 +840,18 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       const currStage = stageRef.current;
       const b = museum.walkableBounds;
 
-      // 1. CINEMATIC INTRO (~6.8s total)
+      // 1. CINEMATIC INTRO (~4.7s door swing + smooth glide inside)
       if (currStage === 'intro') {
         rt.introState.elapsed += dt;
         const tIntro = rt.introState.elapsed;
 
-        // 2.1s: trigger dark screen fade-out & music fade-in
-        if (!rt.introState.doorFired && tIntro >= 2.0) {
+        if (!rt.introState.doorFired) {
           rt.introState.doorFired = true;
           callbacksRef.current.onIntroDoorOpen();
         }
 
-        // Doors slowly swing open 2.0s -> 4.6s
-        const doorT = THREE.MathUtils.clamp((tIntro - 2.0) / 2.6, 0, 1);
+        // Doors slowly swing open immediately (0s -> 2.6s)
+        const doorT = THREE.MathUtils.clamp(tIntro / 2.6, 0, 1);
         const doorEase = easeInOutCubic(doorT);
         const openAngle = doorEase * 1.56;
         museum.leftDoorPivot.rotation.y = -openAngle;
@@ -723,13 +860,13 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         // Warm light spills out as doors open
         museum.introSpillLight.intensity = doorEase * 1.65;
 
-        // Camera smoothly glides through open doorway inside to couple's starting spot (2.7s -> 6.8s)
-        const glideT = THREE.MathUtils.clamp((tIntro - 2.7) / 4.1, 0, 1);
+        // Camera smoothly glides through open doorway inside to couple's starting spot (0.65s -> 4.65s)
+        const glideT = THREE.MathUtils.clamp((tIntro - 0.65) / 4.0, 0, 1);
         const glideEase = easeInOutCubic(glideT);
         _camGoalPos.set(
           THREE.MathUtils.lerp(0, 0.45, glideEase),
           THREE.MathUtils.lerp(2.05, 2.18, glideEase),
-          THREE.MathUtils.lerp(20.6, 12.45, glideEase)
+          THREE.MathUtils.lerp(19.6, 12.45, glideEase)
         );
         _camGoalTarget.set(
           0,
@@ -739,7 +876,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         camera.position.copy(_camGoalPos);
         controls.target.copy(_camGoalTarget);
 
-        if (!rt.introState.finished && tIntro >= 6.85) {
+        if (!rt.introState.finished && tIntro >= 4.7) {
           rt.introState.finished = true;
           callbacksRef.current.onFinishIntro();
         }
@@ -804,16 +941,16 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
         const mag = vel.length();
         if (mag > 0.03) {
-          coupleRig.position.x = THREE.MathUtils.clamp(
+          const clamped = clampInsideMuseumXZ(
+            coupleRig.position.x,
             coupleRig.position.x + vel.x * dt,
-            b.minX,
-            b.maxX
-          );
-          coupleRig.position.z = THREE.MathUtils.clamp(
             coupleRig.position.z + vel.y * dt,
-            b.minZ,
-            b.maxZ
+            b,
+            museum.secretRoomBounds,
+            secretUnlockedRef.current
           );
+          coupleRig.position.x = clamped.x;
+          coupleRig.position.z = clamped.z;
 
           const targetYaw = Math.atan2(-vel.x, -vel.y);
           let diff = targetYaw - coupleRig.rotation.y;
@@ -834,6 +971,52 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         ) {
           rt.proposalTriggered = true;
           callbacksRef.current.onReachProposalZone();
+        }
+
+        // Frame Proximity Heartbeat, Pulse Glow, Vibration & Love Meter Tracking
+        let nearestIdx: number | null = null;
+        let nearestId: string | null = null;
+        let nearestDist = Infinity;
+        for (const ft of museum.frameTargets) {
+          const dFrame = Math.hypot(
+            coupleRig.position.x - ft.pos.x,
+            coupleRig.position.z - ft.pos.z
+          );
+          if (dFrame < nearestDist) {
+            nearestDist = dFrame;
+            nearestIdx = ft.index;
+            nearestId = ft.memoryId;
+          }
+        }
+
+        if (nearestIdx !== null && nearestId && nearestDist < 2.35) {
+          const prox = THREE.MathUtils.clamp(1 - (nearestDist - 0.9) / 1.45, 0.25, 1);
+          const pulse =
+            0.52 + 0.48 * Math.pow(Math.max(0, Math.sin(elapsed * Math.PI * 1.15)), 2);
+          museum.setActiveProximityFrame(nearestIdx, pulse * prox);
+
+          if (!visitedFrameSentRef.current.has(nearestId)) {
+            visitedFrameSentRef.current.add(nearestId);
+            callbacksRef.current.onVisitFrame(nearestId);
+          }
+
+          heartbeatTimer += dt;
+          if (heartbeatTimer >= 0.95) {
+            heartbeatTimer = 0;
+            if (!customRef.current.effectsMuted) {
+              museumAudio.playHeartbeat(0.28 + prox * 0.52, false);
+              try {
+                if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                  navigator.vibrate([22, 85, 30]);
+                }
+              } catch {
+                // Ignore vibration rejection on unsupported browsers
+              }
+            }
+          }
+        } else {
+          heartbeatTimer = 0.95;
+          museum.setActiveProximityFrame(null, 0);
         }
       } else if (currStage === 'dance') {
         const dc = museum.danceCenter;
@@ -933,7 +1116,21 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               coupleRig.position.z + Math.cos(rt.danceState.orbitAngle) * radius
             );
             _camGoalTarget.set(coupleRig.position.x, 1.25, coupleRig.position.z);
-          } else if (currStage === 'proposing' || currStage === 'proposal_modal') {
+          } else if (currStage === 'ring_closeup') {
+            if (theo.ringTarget) {
+              theo.ringTarget.getWorldPosition(_vecA);
+              _camGoalPos.set(_vecA.x + 0.36, _vecA.y + 0.24, _vecA.z + 0.88);
+              _camGoalTarget.copy(_vecA);
+            } else {
+              _camGoalPos.set(-0.08, 1.05, pZ + 1.15);
+              _camGoalTarget.set(-0.32, 0.72, pZ + 0.08);
+            }
+          } else if (
+            currStage === 'memory_flash' ||
+            currStage === 'countdown' ||
+            currStage === 'proposing' ||
+            currStage === 'proposal_modal'
+          ) {
             _camGoalPos.set(-0.22, 1.72, pZ + 3.9);
             _camGoalTarget.set(0, 1.45, pZ - 1.6);
           } else if (currStage === 'accepted' || currStage === 'kiss_prompt') {
@@ -950,10 +1147,18 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             _camGoalTarget.set(coupleRig.position.x, 1.25, coupleRig.position.z);
           }
 
-          // Keep camera comfortably inside the hall walls during gameplay & orbits
+          // Keep camera comfortably inside the hall & secret room walls
           if (currStage !== 'entrance') {
-            _camGoalPos.x = THREE.MathUtils.clamp(_camGoalPos.x, b.minX, b.maxX);
-            _camGoalPos.z = THREE.MathUtils.clamp(_camGoalPos.z, b.minZ, b.maxZ);
+            const camClamped = clampInsideMuseumXZ(
+              coupleRig.position.x,
+              _camGoalPos.x,
+              _camGoalPos.z,
+              b,
+              museum.secretRoomBounds,
+              secretUnlockedRef.current
+            );
+            _camGoalPos.x = camClamped.x;
+            _camGoalPos.z = camClamped.z;
           }
 
           const rate = currStage === 'tour' ? 5.2 : 3.2;
@@ -967,6 +1172,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         }
       }
 
+      if (currStage !== 'tour') {
+        museum.setActiveProximityFrame(null, 0);
+      }
+
       controls.update();
       if (composer && useBloom) {
         composer.render();
@@ -976,7 +1185,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
       // 5. PROJECT FLOATING COUPLE NAME TAGS
       const hideTags =
-        currStage === 'intro' || currStage === 'entrance' || currStage === 'proposal_modal';
+        currStage === 'intro' ||
+        currStage === 'entrance' ||
+        currStage === 'memory_flash' ||
+        currStage === 'countdown' ||
+        currStage === 'proposal_modal';
 
       const projectTag = (anchor: THREE.Object3D, el: HTMLDivElement | null, yOff: number) => {
         if (!el) return;

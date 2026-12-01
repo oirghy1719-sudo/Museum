@@ -8,7 +8,19 @@ export interface Translations {
   muted: string;
   signOut: string;
   viewMuseum: string;
+  tapToBegin: string;
   skipIntro: string;
+  songUnavailable: string;
+  musicSectionLabel: string;
+  musicVolumeLabel: string;
+  pauseMusic: string;
+  resumeMusic: string;
+  youtubeLinkLabel: string;
+  youtubeLinkPlaceholder: string;
+  youtubeApply: string;
+  youtubeInvalid: string;
+  collapsePlayer: string;
+  expandPlayer: string;
   showControls: string;
   hideControls: string;
   nextMemory: string;
@@ -54,6 +66,11 @@ export interface Translations {
   savedNotice: string;
   roomThemeLabel: string;
   applyAllRooms: string;
+  starCeilingLabel: string;
+  starCeilingDesc: string;
+  effectsSoundLabel: string;
+  effectsActive: string;
+  effectsMuted: string;
   rooms: Record<RoomId, string>;
   themes: Record<RoomTheme, string>;
   addDecorLabel: string;
@@ -66,6 +83,19 @@ export interface Translations {
   outfitsLabel: (name: string) => string;
   outfits: Record<AvatarOutfit, string>;
   close: string;
+  memoryFlashTitle: string;
+  ringCloseupCaption: (name: string) => string;
+  loveMeterTitle: string;
+  loveMeterSubtitle: string;
+  loveMeterFrames: (done: number, total: number) => string;
+  loveMeterDance: string;
+  loveMeterCustomize: string;
+  loveMeterSurprise: string;
+  loveMeterUnlocked: string;
+  visitSecretRoom: string;
+  secretRoomBanner: (partnerName: string) => string;
+  secretDoorLabel: string;
+  backToGallery: string;
 }
 
 const EN: Translations = {
@@ -76,12 +106,24 @@ const EN: Translations = {
   muted: 'Muted',
   signOut: 'Sign Out',
   viewMuseum: 'View Museum',
+  tapToBegin: 'Tap to begin',
   skipIntro: 'Skip',
+  songUnavailable: 'Song unavailable',
+  musicSectionLabel: 'Background Music',
+  musicVolumeLabel: 'Volume',
+  pauseMusic: 'Pause',
+  resumeMusic: 'Resume',
+  youtubeLinkLabel: 'YouTube Song Link',
+  youtubeLinkPlaceholder: 'https://youtu.be/AQWmqEF7Kpc',
+  youtubeApply: 'Apply',
+  youtubeInvalid: 'Please enter a valid YouTube link or 11-character video ID.',
+  collapsePlayer: 'Collapse player',
+  expandPlayer: 'Expand player',
   showControls: 'Show Controls',
   hideControls: 'Hide Controls',
   nextMemory: 'Next Memory',
   walkToEnd: 'Walk to End',
-  surprise: 'Surprise',
+  surprise: 'Propose',
   dance: 'Dance',
   stopDance: 'Stop',
   customize: 'Customize',
@@ -128,6 +170,11 @@ const EN: Translations = {
   savedNotice: 'Saved to museum settings.',
   roomThemeLabel: 'Room Theme',
   applyAllRooms: 'Apply to All Rooms',
+  starCeilingLabel: 'Star Ceiling',
+  starCeilingDesc: 'Night sky, twinkling stars, shooting stars & floating lanterns',
+  effectsSoundLabel: 'Frame Heartbeat & Vibration',
+  effectsActive: 'Heartbeat On',
+  effectsMuted: 'Heartbeat Muted',
   rooms: {
     foyer: 'Entrance Foyer',
     gallery: 'Memory Hall',
@@ -158,6 +205,19 @@ const EN: Translations = {
     modern: 'Modern',
   },
   close: 'Close',
+  memoryFlashTitle: 'Our Story So Far',
+  ringCloseupCaption: (name) => `${name} has a question for you...`,
+  loveMeterTitle: 'Love Meter',
+  loveMeterSubtitle: 'Explore every frame & moment together',
+  loveMeterFrames: (done, total) => `Memories visited (${done}/${total})`,
+  loveMeterDance: 'Shared a waltz dance',
+  loveMeterCustomize: 'Customized the museum',
+  loveMeterSurprise: 'Visited Proposal Hall',
+  loveMeterUnlocked: 'Secret Golden Room Unlocked!',
+  visitSecretRoom: 'Enter Secret Room',
+  secretRoomBanner: (partnerName) => `${partnerName}, you are my favorite person`,
+  secretDoorLabel: 'Secret Golden Room',
+  backToGallery: 'Return to Hall',
 };
 
 const BN: Translations = {
@@ -168,12 +228,24 @@ const BN: Translations = {
   muted: 'মিউট',
   signOut: 'সাইন আউট',
   viewMuseum: 'জাদুঘর দেখুন',
+  tapToBegin: 'শুরু করতে ট্যাপ করুন',
   skipIntro: 'এড়িয়ে যান',
+  songUnavailable: 'গানটি উপলব্ধ নয়',
+  musicSectionLabel: 'আবহ সঙ্গীত',
+  musicVolumeLabel: 'ভলিউম',
+  pauseMusic: 'বিরতি',
+  resumeMusic: 'চালু করুন',
+  youtubeLinkLabel: 'ইউটিউব গানের লিঙ্ক',
+  youtubeLinkPlaceholder: 'https://youtu.be/AQWmqEF7Kpc',
+  youtubeApply: 'প্রয়োগ করুন',
+  youtubeInvalid: 'অনুগ্রহ করে একটি সঠিক ইউটিউব লিঙ্ক বা ভিডিও আইডি দিন।',
+  collapsePlayer: 'প্লেয়ার ছোট করুন',
+  expandPlayer: 'প্লেয়ার বড় করুন',
   showControls: 'নিয়ন্ত্রণ দেখুন',
   hideControls: 'নিয়ন্ত্রণ লুকান',
   nextMemory: 'পরবর্তী স্মৃতি',
   walkToEnd: 'শেষে যান',
-  surprise: 'সারপ্রাইজ',
+  surprise: 'প্রস্তাব',
   dance: 'নাচ',
   stopDance: 'থামুন',
   customize: 'কাস্টমাইজ',
@@ -220,6 +292,11 @@ const BN: Translations = {
   savedNotice: 'সেটিংস সংরক্ষণ করা হয়েছে।',
   roomThemeLabel: 'রুমের থিম',
   applyAllRooms: 'সব রুমে প্রয়োগ করুন',
+  starCeilingLabel: 'তারার আকাশ ছাদ',
+  starCeilingDesc: 'রাতের আকাশ, ঝিকিমিকি তারা, উল্কা ও উড়ন্ত ফানুস',
+  effectsSoundLabel: 'ছবির কাছে হৃদস্পন্দন ও ভাইব্রেশন',
+  effectsActive: 'হৃদস্পন্দন চালু',
+  effectsMuted: 'হৃদস্পন্দন বন্ধ',
   rooms: {
     foyer: 'প্রবেশ কক্ষ',
     gallery: 'স্মৃতি গ্যালারি',
@@ -250,6 +327,19 @@ const BN: Translations = {
     modern: 'আধুনিক',
   },
   close: 'বন্ধ করুন',
+  memoryFlashTitle: 'আমাদের গল্পের ঝলক',
+  ringCloseupCaption: (name) => `${name} তোমাকে একটি কথা বলতে চায়...`,
+  loveMeterTitle: 'ভালোবাসার মিটার',
+  loveMeterSubtitle: 'প্রতিটি স্মৃতি ও মুহূর্ত ঘুরে দেখুন',
+  loveMeterFrames: (done, total) => `দেখা স্মৃতি (${done}/${total})`,
+  loveMeterDance: 'একসাথে ওয়াল্টজ নাচ হয়েছে',
+  loveMeterCustomize: 'জাদুঘর সাজানো হয়েছে',
+  loveMeterSurprise: 'প্রস্তাব কক্ষে যাওয়া হয়েছে',
+  loveMeterUnlocked: 'গোপন সোনালী কক্ষ খুলেছে!',
+  visitSecretRoom: 'গোপন কক্ষে প্রবেশ করুন',
+  secretRoomBanner: (partnerName) => `${partnerName}, তুমিই আমার সবচেয়ে প্রিয় মানুষ`,
+  secretDoorLabel: 'গোপন সোনালী কক্ষ',
+  backToGallery: 'গ্যালারিতে ফিরুন',
 };
 
 export function getTranslations(lang: LanguageCode): Translations {

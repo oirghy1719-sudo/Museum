@@ -11,23 +11,27 @@ import {
   Music2,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Square,
 } from 'lucide-react';
 import { museumAudio } from './audio/museumAudio';
 import { AdminPage } from './components/AdminPage';
 import { CustomizePanel } from './components/CustomizePanel';
 import { Header } from './components/Header';
+import { LoveMeterWidget } from './components/LoveMeterWidget';
 import { MemoryLightbox } from './components/MemoryLightbox';
 import { MuseumViewport, TourTargetRequest } from './components/MuseumViewport';
 import { ProposalOverlay } from './components/ProposalOverlay';
 import { SetupNotice } from './components/SetupNotice';
 import { TimelineView } from './components/TimelineView';
 import { VirtualJoystick } from './components/VirtualJoystick';
+import { YouTubeMusicHandle, YouTubeMusicPlayer } from './components/YouTubeMusicPlayer';
 import { getTranslations } from './i18n/translations';
 import {
   fetchMemories,
   fetchMuseumCustomization,
   fetchMuseumSettings,
+  getMemoryPhotoUrl,
   isSupabaseConfigured,
   saveMuseumCustomization,
   supabase,
@@ -35,8 +39,12 @@ import {
 import { AvatarStage } from './three/avatars';
 import {
   DEFAULT_CUSTOMIZATION,
+  DEFAULT_LOVE_METER,
   DEFAULT_SETTINGS,
+  DEFAULT_YOUTUBE_VIDEO_ID,
   DecorItemType,
+  extractYouTubeVideoId,
+  LoveMeterProgress,
   MemoryRecord,
   MuseumCustomization,
   MuseumSettings,
@@ -44,6 +52,28 @@ import {
   SortOrder,
   ViewMode,
 } from './types/museum';
+
+const LOVE_METER_STORAGE_KEY = 'our_museum_love_meter_v1';
+
+function loadLoveMeterFromStorage(): LoveMeterProgress {
+  if (typeof window === 'undefined') return DEFAULT_LOVE_METER;
+  try {
+    const raw = window.localStorage.getItem(LOVE_METER_STORAGE_KEY);
+    if (!raw) return DEFAULT_LOVE_METER;
+    const parsed = JSON.parse(raw) as Partial<LoveMeterProgress>;
+    return {
+      visitedFrameIds: Array.isArray(parsed.visitedFrameIds)
+        ? parsed.visitedFrameIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      danced: Boolean(parsed.danced),
+      customized: Boolean(parsed.customized),
+      proposed: Boolean(parsed.proposed),
+      unlockedCelebrated: Boolean(parsed.unlockedCelebrated),
+    };
+  } catch {
+    return DEFAULT_LOVE_METER;
+  }
+}
 
 function readRoute(): '/' | '/admin' {
   if (typeof window === 'undefined') return '/';
@@ -73,11 +103,11 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
 
-  // Play Cinematic Intro only on first load (unless replayed from Customize)
+  // Start on "Tap to begin" entrance screen so YouTube player is cued & unlocked on tap
   const [stage, setStage] = useState<AvatarStage>(() =>
-    readRoute() === '/' && isSupabaseConfigured ? 'intro' : 'tour'
+    readRoute() === '/' && isSupabaseConfigured ? 'entrance' : 'tour'
   );
-  const [introCurtainVisible, setIntroCurtainVisible] = useState(true);
+  const [introCurtainVisible, setIntroCurtainVisible] = useState(false);
   const [introTextVisible, setIntroTextVisible] = useState(false);
   const [introNonce, setIntroNonce] = useState(0);
 
@@ -85,11 +115,24 @@ export default function App() {
   const [noCount, setNoCount] = useState(0);
   const [accepted, setAccepted] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [musicPaused, setMusicPaused] = useState(false);
   const [hudCollapsed, setHudCollapsed] = useState(false);
   const [tourRequest, setTourRequest] = useState<TourTargetRequest | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
+  // Love Meter state (persisted locally so progress survives reload)
+  const [loveMeter, setLoveMeter] = useState<LoveMeterProgress>(() =>
+    loadLoveMeterFromStorage()
+  );
+  const [secretToast, setSecretToast] = useState<'unlocked' | 'locked' | null>(null);
+
+  // Memory Flash + Countdown + Curtain orchestration state
+  const [flashIndex, setFlashIndex] = useState(0);
+  const [flashEnding, setFlashEnding] = useState(false);
+  const [countdownStep, setCountdownStep] = useState<'3' | '2' | '1' | 'curtain_open'>('3');
+
   const joystickVecRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const ytPlayerRef = useRef<YouTubeMusicHandle | null>(null);
 
   const t = useMemo(() => getTranslations(customization.language), [customization.language]);
   const yourName = customization.yourName.trim() || 'Partner 1';
@@ -97,14 +140,137 @@ export default function App() {
   const displayCoupleNames = `${yourName} & ${partnerName}`;
   const museumTitle = customization.museumTitle.trim() || 'Our Museum';
 
-  // Trigger smooth title fade-in during dark intro screen
+  const validMemoryIds = useMemo(() => new Set(memories.map((m) => m.id)), [memories]);
+  const visitedValidCount = useMemo(
+    () => loveMeter.visitedFrameIds.filter((id) => validMemoryIds.has(id)).length,
+    [loveMeter.visitedFrameIds, validMemoryIds]
+  );
+
+  const loveMeterPercent = useMemo(() => {
+    if (memories.length === 0) {
+      return (
+        (loveMeter.danced ? 40 : 0) +
+        (loveMeter.customized ? 30 : 0) +
+        (loveMeter.proposed ? 30 : 0)
+      );
+    }
+    const framePts = (Math.min(visitedValidCount, memories.length) / memories.length) * 65;
+    const dancePts = loveMeter.danced ? 15 : 0;
+    const customPts = loveMeter.customized ? 10 : 0;
+    const proposePts = loveMeter.proposed ? 10 : 0;
+    const raw = framePts + dancePts + customPts + proposePts;
+    if (
+      visitedValidCount >= memories.length &&
+      loveMeter.danced &&
+      loveMeter.customized &&
+      loveMeter.proposed
+    ) {
+      return 100;
+    }
+    return Math.min(99, Math.round(raw));
+  }, [memories.length, visitedValidCount, loveMeter]);
+
+  const secretUnlocked = loveMeterPercent >= 100;
+
   useEffect(() => {
-    if (stage !== 'intro') return;
-    setIntroCurtainVisible(true);
-    setIntroTextVisible(false);
-    const timer = window.setTimeout(() => setIntroTextVisible(true), 120);
+    try {
+      window.localStorage.setItem(LOVE_METER_STORAGE_KEY, JSON.stringify(loveMeter));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [loveMeter]);
+
+  // Celebrate when Love Meter first reaches 100%
+  useEffect(() => {
+    if (secretUnlocked && !loveMeter.unlockedCelebrated) {
+      museumAudio.playKissSparkle();
+      setLoveMeter((prev) => ({ ...prev, unlockedCelebrated: true }));
+      setSecretToast('unlocked');
+    }
+  }, [secretUnlocked, loveMeter.unlockedCelebrated]);
+
+  useEffect(() => {
+    if (!secretToast) return;
+    const timer = window.setTimeout(() => setSecretToast(null), 5500);
     return () => clearTimeout(timer);
-  }, [stage, introNonce]);
+  }, [secretToast]);
+
+  useEffect(() => {
+    if (stage === 'intro') {
+      setIntroTextVisible(true);
+    }
+  }, [stage]);
+
+  // Memory Flash slideshow before proposal (~1.6s per photo)
+  useEffect(() => {
+    if (stage !== 'memory_flash') return;
+    if (memories.length === 0) {
+      setStage('countdown');
+      return;
+    }
+    setFlashIndex(0);
+    setFlashEnding(false);
+
+    let idx = 0;
+    const interval = window.setInterval(() => {
+      idx += 1;
+      if (idx >= memories.length) {
+        window.clearInterval(interval);
+        setFlashEnding(true);
+        window.setTimeout(() => {
+          setStage((curr) => (curr === 'memory_flash' ? 'countdown' : curr));
+        }, 550);
+      } else {
+        setFlashIndex(idx);
+      }
+    }, 1650);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [stage, memories.length]);
+
+  // Countdown ("3... 2... 1...") + Heartbeat + Curtain open -> Ring Close-up
+  useEffect(() => {
+    if (stage !== 'countdown') return;
+    setCountdownStep('3');
+    museumAudio.playHeartbeat(0.75, true);
+
+    const t2 = window.setTimeout(() => {
+      setCountdownStep('2');
+      museumAudio.playHeartbeat(0.8, true);
+    }, 1000);
+
+    const t1 = window.setTimeout(() => {
+      setCountdownStep('1');
+      museumAudio.playHeartbeat(0.85, true);
+    }, 2000);
+
+    const tCurtain = window.setTimeout(() => {
+      setCountdownStep('curtain_open');
+      museumAudio.playDoorChime();
+    }, 3000);
+
+    const tDone = window.setTimeout(() => {
+      setStage((curr) => (curr === 'countdown' ? 'ring_closeup' : curr));
+    }, 4100);
+
+    return () => {
+      window.clearTimeout(t2);
+      window.clearTimeout(t1);
+      window.clearTimeout(tCurtain);
+      window.clearTimeout(tDone);
+    };
+  }, [stage]);
+
+  // Ring Box close-up (~3s) -> Proposal Yes/No Screen
+  useEffect(() => {
+    if (stage !== 'ring_closeup') return;
+    const timer = window.setTimeout(() => {
+      setStage((curr) => (curr === 'ring_closeup' ? 'proposal_modal' : curr));
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [stage]);
 
   // Client-side SPA route synchronization
   useEffect(() => {
@@ -175,6 +341,7 @@ export default function App() {
       setMemories(loadedMemories);
 
       const parsed = parsePartnerNames(loadedSettings.couple_names);
+      const validSavedYt = extractYouTubeVideoId(savedCustom?.youtubeVideoId || '');
       setCustomization((prev) => ({
         ...prev,
         ...(savedCustom || {}),
@@ -182,6 +349,16 @@ export default function App() {
         yourName: savedCustom?.yourName || parsed.yourName,
         partnerName: savedCustom?.partnerName || parsed.partnerName,
         roomThemes: savedCustom?.roomThemes || prev.roomThemes,
+        starCeilings: savedCustom?.starCeilings || prev.starCeilings,
+        effectsMuted:
+          typeof savedCustom?.effectsMuted === 'boolean'
+            ? savedCustom.effectsMuted
+            : prev.effectsMuted,
+        youtubeVideoId: validSavedYt || prev.youtubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID,
+        musicVolume:
+          typeof savedCustom?.musicVolume === 'number'
+            ? savedCustom.musicVolume
+            : prev.musicVolume,
         decorItems: Array.isArray(savedCustom?.decorItems)
           ? savedCustom.decorItems
           : prev.decorItems,
@@ -204,7 +381,13 @@ export default function App() {
   }, [displayCoupleNames, museumTitle]);
 
   useEffect(() => {
-    museumAudio.setProposalSoftness(stage === 'proposing' || stage === 'proposal_modal');
+    museumAudio.setProposalSoftness(
+      stage === 'memory_flash' ||
+        stage === 'countdown' ||
+        stage === 'ring_closeup' ||
+        stage === 'proposing' ||
+        stage === 'proposal_modal'
+    );
   }, [stage]);
 
   useEffect(() => {
@@ -239,15 +422,28 @@ export default function App() {
     const next = !muted;
     setMuted(next);
     museumAudio.setMuted(next);
-    if (!next) museumAudio.startMusic();
+  };
+
+  const handleTogglePauseMusic = () => {
+    if (musicPaused) {
+      ytPlayerRef.current?.resume();
+    } else {
+      ytPlayerRef.current?.pause();
+    }
+  };
+
+  const handleTapToBegin = () => {
+    // Synchronously start YouTube playback inside the tap handler for mobile audio support
+    ytPlayerRef.current?.startFromUserGesture();
+    museumAudio.unlock();
+    setIntroCurtainVisible(false);
+    setIntroNonce((n) => n + 1);
+    setStage('intro');
   };
 
   const handleIntroDoorOpen = useCallback(() => {
     setIntroCurtainVisible(false);
-    if (!muted) {
-      museumAudio.fadeInIntroMusic();
-    }
-  }, [muted]);
+  }, []);
 
   const handleFinishIntro = useCallback(() => {
     setIntroCurtainVisible(false);
@@ -257,7 +453,6 @@ export default function App() {
   const handleSkipIntro = () => {
     setIntroCurtainVisible(false);
     if (!muted) {
-      museumAudio.startMusic(1.2);
       museumAudio.playDoorChime();
     }
     setTourRequest({ type: 'reset', nonce: Date.now() });
@@ -268,17 +463,53 @@ export default function App() {
     setCustomizeOpen(false);
     setViewMode('gallery');
     setActiveExhibit(-1);
+    setIntroCurtainVisible(false);
     setIntroNonce((n) => n + 1);
     setStage('intro');
   };
+
+  const handleVisitFrame = useCallback((memoryId: string) => {
+    setLoveMeter((prev) => {
+      if (prev.visitedFrameIds.includes(memoryId)) return prev;
+      return {
+        ...prev,
+        visitedFrameIds: [...prev.visitedFrameIds, memoryId],
+      };
+    });
+  }, []);
+
+  const handleUpdateCustomization = useCallback(
+    (updater: (prev: MuseumCustomization) => MuseumCustomization) => {
+      setCustomization(updater);
+      setLoveMeter((prev) => (prev.customized ? prev : { ...prev, customized: true }));
+    },
+    []
+  );
+
+  const handleEnterSecretRoom = useCallback(() => {
+    setCustomizeOpen(false);
+    setStage('tour');
+    setTourRequest({ type: 'secret_room', nonce: Date.now() });
+  }, []);
+
+  const handleClickSecretDoor = useCallback(() => {
+    if (secretUnlocked) {
+      handleEnterSecretRoom();
+    } else {
+      setSecretToast('locked');
+    }
+  }, [secretUnlocked, handleEnterSecretRoom]);
 
   const handleStartDance = () => {
     if (muted) {
       setMuted(false);
       museumAudio.setMuted(false);
     }
-    museumAudio.startMusic();
+    if (musicPaused) {
+      ytPlayerRef.current?.resume();
+    }
     setCustomizeOpen(false);
+    setLoveMeter((prev) => (prev.danced ? prev : { ...prev, danced: true }));
     setStage('dance');
   };
 
@@ -288,6 +519,9 @@ export default function App() {
 
   const handleWalkToExhibit = (idx: number) => {
     setActiveExhibit(idx);
+    if (memories[idx]) {
+      handleVisitFrame(memories[idx].id);
+    }
     setStage('tour');
     setTourRequest({ type: 'exhibit', index: idx, nonce: Date.now() });
   };
@@ -303,17 +537,28 @@ export default function App() {
 
   const handleGoToSurprise = () => {
     setActiveExhibit(memories.length);
+    setCustomizeOpen(false);
+    setLoveMeter((prev) => (prev.proposed ? prev : { ...prev, proposed: true }));
     setTourRequest({ type: 'proposal', nonce: Date.now() });
-    setStage('proposing');
+    setStage(memories.length > 0 ? 'memory_flash' : 'countdown');
   };
 
   const handleReachProposalZone = useCallback(() => {
-    setStage((curr) => (curr === 'tour' ? 'proposing' : curr));
-  }, []);
+    setLoveMeter((prev) => (prev.proposed ? prev : { ...prev, proposed: true }));
+    setStage((curr) => {
+      if (curr !== 'tour') return curr;
+      return memories.length > 0 ? 'memory_flash' : 'countdown';
+    });
+  }, [memories.length]);
 
   const handleOpenProposalModal = useCallback(() => {
     setStage((curr) => {
-      if (curr === 'tour' || curr === 'proposing' || curr === 'accepted') {
+      if (
+        curr === 'tour' ||
+        curr === 'ring_closeup' ||
+        curr === 'proposing' ||
+        curr === 'accepted'
+      ) {
         return 'proposal_modal';
       }
       return curr;
@@ -361,7 +606,7 @@ export default function App() {
     const count = customization.decorItems.length;
     const xOffset = ((count % 3) - 1) * 1.4;
     const zPos = 7.2 - (count % 4) * 1.6;
-    setCustomization((prev) => ({
+    handleUpdateCustomization((prev) => ({
       ...prev,
       decorItems: [
         ...prev.decorItems,
@@ -379,7 +624,7 @@ export default function App() {
   }, []);
 
   const handleRotateDecor = (id: string, deltaRad: number) => {
-    setCustomization((prev) => ({
+    handleUpdateCustomization((prev) => ({
       ...prev,
       decorItems: prev.decorItems.map((it) =>
         it.id === id ? { ...it, rotationY: it.rotationY + deltaRad } : it
@@ -388,7 +633,7 @@ export default function App() {
   };
 
   const handleDeleteDecor = (id: string) => {
-    setCustomization((prev) => ({
+    handleUpdateCustomization((prev) => ({
       ...prev,
       decorItems: prev.decorItems.filter((it) => it.id !== id),
     }));
@@ -521,9 +766,15 @@ export default function App() {
               selectedDecorId={selectedDecorId}
               noCount={noCount}
               accepted={accepted}
+              secretUnlocked={secretUnlocked}
               joystickVecRef={joystickVecRef}
               tourRequest={tourRequest}
-              onSelectMemoryIndex={(idx) => setLightboxIndex(idx)}
+              onSelectMemoryIndex={(idx) => {
+                if (memories[idx]) handleVisitFrame(memories[idx].id);
+                setLightboxIndex(idx);
+              }}
+              onVisitFrame={handleVisitFrame}
+              onClickSecretDoor={handleClickSecretDoor}
               onReachProposalZone={handleReachProposalZone}
               onOpenProposalModal={handleOpenProposalModal}
               onIntroDoorOpen={handleIntroDoorOpen}
@@ -535,7 +786,66 @@ export default function App() {
             />
           )}
 
-          {/* Feature 1: CINEMATIC INTRO OVERLAY (Dark Title Fade -> Doors Swing Open + Skip) */}
+          {/* Love Meter Floating Widget (top-right during 3D exploration) */}
+          {stage !== 'entrance' &&
+            stage !== 'intro' &&
+            stage !== 'memory_flash' &&
+            stage !== 'countdown' && (
+              <LoveMeterWidget
+                language={customization.language}
+                progress={loveMeter}
+                percent={loveMeterPercent}
+                totalFrames={memories.length}
+                onEnterSecretRoom={handleEnterSecretRoom}
+              />
+            )}
+
+          {/* Secret Room Unlocked / Door Hint Toast */}
+          {secretToast && (
+            <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-full bg-[#161517] border border-[#d4a64a]/60 text-[#fbf8f3] text-xs font-medium shadow-xl flex items-center gap-2.5 whitespace-nowrap">
+              <Sparkles className="w-3.5 h-3.5 text-[#f6d57a] shrink-0" />
+              {secretToast === 'unlocked' ? (
+                <>
+                  <span>{t.loveMeterUnlocked}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSecretToast(null);
+                      handleEnterSecretRoom();
+                    }}
+                    className="px-3 py-1 rounded-full bg-[#d4a64a] text-[#181617] font-semibold cursor-pointer"
+                  >
+                    {t.visitSecretRoom}
+                  </button>
+                </>
+              ) : (
+                <span>
+                  {t.secretDoorLabel} ({loveMeterPercent}% / 100%)
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Entrance "Tap to begin" Screen (YouTube player cued behind; tap unlocks mobile audio & opens doors) */}
+          {stage === 'entrance' && (
+            <div className="fixed inset-0 z-30 bg-[#0d0b0c]/88 flex flex-col items-center justify-center px-6 text-center">
+              <p className="text-xs tracking-[0.22em] uppercase text-[#c9aa6e]">
+                {museumTitle}
+              </p>
+              <h1 className="mt-3 font-serif-display text-4xl sm:text-6xl font-semibold text-[#fbf7ef]">
+                {displayCoupleNames}
+              </h1>
+              <button
+                type="button"
+                onClick={handleTapToBegin}
+                className="mt-8 px-8 py-3.5 rounded-full bg-[#c83b5c] hover:bg-[#b12e4e] text-white text-sm font-semibold shadow-xl cursor-pointer transition-transform hover:scale-105"
+              >
+                {t.tapToBegin}
+              </button>
+            </div>
+          )}
+
+          {/* Feature 1: CINEMATIC INTRO OVERLAY (Doors Swing Open + Skip) */}
           {stage === 'intro' && (
             <>
               <div
@@ -567,6 +877,93 @@ export default function App() {
                 {t.skipIntro}
               </button>
             </>
+          )}
+
+          {/* Proposal Memory Flash Slideshow (before Countdown) */}
+          {stage === 'memory_flash' && memories[flashIndex] && (() => {
+            const mem = memories[flashIndex];
+            const imgUrl = getMemoryPhotoUrl(mem.image_path);
+            return (
+              <div
+                className={`fixed inset-0 z-30 bg-[#0d0b0d]/95 flex flex-col items-center justify-center px-5 py-8 transition-opacity duration-500 ${
+                  flashEnding ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <p className="text-[11px] uppercase tracking-[0.22em] text-[#d9ae4e] mb-4">
+                  {t.memoryFlashTitle}
+                </p>
+
+                <div
+                  key={mem.id}
+                  className="w-full max-w-md rounded-2xl overflow-hidden bg-[#1b1819] border border-white/15 shadow-2xl animate-memory-card"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-[#241f20]">
+                    {imgUrl ? (
+                      <img
+                        src={imgUrl}
+                        alt={mem.title}
+                        className="w-full h-full object-cover animate-memory-zoom"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center p-6 text-center font-serif-display text-2xl text-[#f5efe6]">
+                        {mem.title}
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-5 text-center">
+                    <p className="font-serif-display text-2xl font-semibold text-[#fbf8f3]">
+                      {mem.title}
+                    </p>
+                    {mem.caption && (
+                      <p className="mt-1.5 text-xs sm:text-sm text-[#cfc6ba] leading-relaxed">
+                        {mem.caption}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setStage('countdown')}
+                  className="mt-6 px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#FAF6EF] text-xs font-medium cursor-pointer transition-colors"
+                >
+                  {t.skipIntro}
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Countdown ("3... 2... 1...") + Sliding Velvet Curtains */}
+          {stage === 'countdown' && (
+            <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden flex items-center justify-center">
+              <div
+                className={`absolute inset-y-0 left-0 w-1/2 bg-[#3d101c] border-r-4 border-[#d4a64a] transition-transform duration-1000 ease-in-out ${
+                  countdownStep === 'curtain_open' ? '-translate-x-full' : 'translate-x-0'
+                }`}
+              />
+              <div
+                className={`absolute inset-y-0 right-0 w-1/2 bg-[#3d101c] border-l-4 border-[#d4a64a] transition-transform duration-1000 ease-in-out ${
+                  countdownStep === 'curtain_open' ? 'translate-x-full' : 'translate-x-0'
+                }`}
+              />
+              {countdownStep !== 'curtain_open' && (
+                <div
+                  key={countdownStep}
+                  className="relative z-10 font-serif-display text-8xl sm:text-9xl font-semibold text-[#fbf6ed] animate-countdown-pop select-none"
+                >
+                  {countdownStep}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Ring Box Close-up Caption */}
+          {stage === 'ring_closeup' && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
+              <div className="rounded-full bg-[#161517] border border-[#d4a64a]/45 text-[#fbf8f3] px-6 py-2.5 shadow-xl text-sm font-serif-display tracking-wide">
+                {t.ringCloseupCaption(yourName)}
+              </div>
+            </div>
           )}
 
           {/* Stage 1: Walking Tour Controls (Virtual Joystick + Collapsible Bottom Dock) */}
@@ -790,10 +1187,14 @@ export default function App() {
             customization={customization}
             selectedDecorId={selectedDecorId}
             isLoggedIn={Boolean(session?.user)}
+            muted={muted}
+            musicPaused={musicPaused}
             savingToSupabase={savingCustomize}
             saveFeedback={customizeFeedback}
             onClose={() => setCustomizeOpen(false)}
-            onChange={setCustomization}
+            onChange={handleUpdateCustomization}
+            onToggleMute={handleToggleMute}
+            onTogglePauseMusic={handleTogglePauseMusic}
             onAddDecor={handleAddDecor}
             onSelectDecor={setSelectedDecorId}
             onRotateDecor={handleRotateDecor}
@@ -802,6 +1203,25 @@ export default function App() {
             onSaveToSupabase={() => void handleSaveCustomizeToSupabase()}
           />
         </div>
+      )}
+
+      {/* Persistent YouTube Mini-Player (never restarts across scene/view changes) */}
+      {isSupabaseConfigured && route === '/' && (
+        <YouTubeMusicPlayer
+          ref={ytPlayerRef}
+          videoId={customization.youtubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID}
+          volume={customization.musicVolume}
+          muted={muted}
+          proposalSoft={
+            stage === 'memory_flash' ||
+            stage === 'countdown' ||
+            stage === 'ring_closeup' ||
+            stage === 'proposing' ||
+            stage === 'proposal_modal'
+          }
+          language={customization.language}
+          onPausedChange={setMusicPaused}
+        />
       )}
 
       {/* Museum Lightbox (shared across 3D Museum & Timeline) */}

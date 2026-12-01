@@ -6,6 +6,9 @@ export type AvatarStage =
   | 'entrance'
   | 'tour'
   | 'dance'
+  | 'memory_flash'
+  | 'countdown'
+  | 'ring_closeup'
   | 'proposing'
   | 'proposal_modal'
   | 'accepted'
@@ -22,9 +25,14 @@ export interface ArticulatedAvatar {
   rightLegPivot: THREE.Group;
   headAnchor: THREE.Object3D;
   ringBox?: THREE.Group;
+  ringLidPivot?: THREE.Group;
+  ringSparkles?: THREE.Group;
+  ringLight?: THREE.PointLight;
+  ringTarget?: THREE.Object3D;
   isRightPartner: boolean;
   walkBlend: number;
   danceBlend: number;
+  ringOpenBlend: number;
   applyOutfit: (outfit: AvatarOutfit) => void;
 }
 
@@ -438,38 +446,89 @@ export function createCoupleAvatar(
   headAnchor.position.set(0, 0.48, 0);
   headGroup.add(headAnchor);
 
-  // Velvet proposal ring box attached to partner 1's right hand
+  // Velvet proposal ring box attached to partner 1's right hand (with hinged lid, diamond, star glints & light)
   let ringBox: THREE.Group | undefined;
+  let ringLidPivot: THREE.Group | undefined;
+  let ringSparkles: THREE.Group | undefined;
+  let ringLight: THREE.PointLight | undefined;
+  let ringTarget: THREE.Object3D | undefined;
+
   if (!isRightPartner) {
     ringBox = new THREE.Group();
+    const velvetOuterMat = new THREE.MeshStandardMaterial({ color: '#1b141a', roughness: 0.75 });
+    const velvetInnerMat = new THREE.MeshStandardMaterial({ color: '#7a192b', roughness: 0.85 });
+    const ringBandMat = new THREE.MeshStandardMaterial({
+      color: '#e5bc5b',
+      roughness: 0.2,
+      metalness: 0.92,
+    });
+
     const baseBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.06, 0.11),
-      new THREE.MeshStandardMaterial({ color: '#1b181b', roughness: 0.6 })
+      new THREE.BoxGeometry(0.13, 0.055, 0.13),
+      velvetOuterMat
     );
-    const lid = new THREE.Mesh(
-      new THREE.BoxGeometry(0.11, 0.022, 0.11),
-      new THREE.MeshStandardMaterial({ color: '#2b2226', roughness: 0.55 })
+    const cushion = new THREE.Mesh(
+      new THREE.BoxGeometry(0.105, 0.02, 0.105),
+      velvetInnerMat
     );
-    lid.position.set(0, 0.052, -0.04);
-    lid.rotation.x = -0.85;
+    cushion.position.y = 0.028;
+
+    ringLidPivot = new THREE.Group();
+    ringLidPivot.position.set(0, 0.032, 0.06);
+    const lidMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.13, 0.024, 0.13),
+      velvetOuterMat
+    );
+    lidMesh.position.set(0, 0.012, -0.06);
+    ringLidPivot.add(lidMesh);
+
+    const goldBand = new THREE.Mesh(
+      new THREE.TorusGeometry(0.022, 0.0055, 8, 18),
+      ringBandMat
+    );
+    goldBand.position.set(0, 0.05, 0);
+
     const diamond = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.024, 0),
+      new THREE.OctahedronGeometry(0.02, 0),
       new THREE.MeshStandardMaterial({
         color: '#ffffff',
-        emissive: '#ffd8e4',
-        emissiveIntensity: 0.8,
-        roughness: 0.1,
-        metalness: 0.9,
+        emissive: '#ffe9f2',
+        emissiveIntensity: 1.25,
+        roughness: 0.08,
+        metalness: 0.95,
       })
     );
-    diamond.position.set(0, 0.045, 0);
-    ringBox.add(baseBox, lid, diamond);
-    ringBox.position.set(0, -0.56, -0.08);
+    diamond.position.set(0, 0.074, 0);
+    ringTarget = diamond;
+
+    // Small rotating star glints around the diamond
+    ringSparkles = new THREE.Group();
+    ringSparkles.position.copy(diamond.position);
+    const glintMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.6, 1.45, 1.2),
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const bladeGeo = new THREE.PlaneGeometry(0.095, 0.012);
+    const blade1 = new THREE.Mesh(bladeGeo, glintMat);
+    const blade2 = new THREE.Mesh(bladeGeo, glintMat);
+    blade2.rotation.z = Math.PI / 2;
+    const blade3 = new THREE.Mesh(bladeGeo, glintMat);
+    blade3.rotation.y = Math.PI / 2;
+    ringSparkles.add(blade1, blade2, blade3);
+
+    ringLight = new THREE.PointLight('#ffe4b8', 0, 2.6, 1.8);
+    ringLight.position.set(0, 0.14, -0.02);
+
+    ringBox.add(baseBox, cushion, ringLidPivot, goldBand, diamond, ringSparkles, ringLight);
+    ringBox.position.set(0, -0.56, -0.09);
     ringBox.visible = false;
     rightArmPivot.add(ringBox);
   }
 
-  root.position.set(isRightPartner ? 0.28 : -0.28, 0, 0);
+  root.position.set(isRightPartner ? 0.21 : -0.21, 0, 0);
 
   return {
     root,
@@ -481,9 +540,14 @@ export function createCoupleAvatar(
     rightLegPivot,
     headAnchor,
     ringBox,
+    ringLidPivot,
+    ringSparkles,
+    ringLight,
+    ringTarget,
     isRightPartner,
     walkBlend: 0,
     danceBlend: 0,
+    ringOpenBlend: 0,
     applyOutfit,
   };
 }
@@ -504,9 +568,14 @@ export function updateCoupleAnimation(
   theo.danceBlend = THREE.MathUtils.damp(theo.danceBlend, isWaltzing ? 1 : 0, 4.2, dt);
   luna.danceBlend = THREE.MathUtils.damp(luna.danceBlend, isWaltzing ? 1 : 0, 4.2, dt);
 
-  if (stage === 'proposing' || stage === 'proposal_modal') {
-    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.62, rate);
-    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0.15, rate);
+  const isProposalKneel =
+    stage === 'ring_closeup' || stage === 'proposing' || stage === 'proposal_modal';
+
+  if (isProposalKneel) {
+    theo.ringOpenBlend = THREE.MathUtils.damp(theo.ringOpenBlend, 1, 3.2, dt);
+
+    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.56, rate);
+    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0.12, rate);
     theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, -Math.PI * 0.42, rate);
 
     theo.bodyPivot.position.y = THREE.MathUtils.lerp(theo.bodyPivot.position.y, -0.34, rate);
@@ -514,10 +583,24 @@ export function updateCoupleAnimation(
     theo.leftLegPivot.rotation.x = THREE.MathUtils.lerp(theo.leftLegPivot.rotation.x, 1.05, rate);
     theo.rightLegPivot.rotation.x = THREE.MathUtils.lerp(theo.rightLegPivot.rotation.x, -1.12, rate);
     theo.leftArmPivot.rotation.x = THREE.MathUtils.lerp(theo.leftArmPivot.rotation.x, 0.12, rate);
-    theo.rightArmPivot.rotation.x = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.x, 1.18, rate);
-    theo.rightArmPivot.rotation.z = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.z, 0.14, rate);
+    theo.rightArmPivot.rotation.x = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.x, 1.24, rate);
+    theo.rightArmPivot.rotation.z = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.z, 0.12, rate);
     theo.headGroup.rotation.x = THREE.MathUtils.lerp(theo.headGroup.rotation.x, 0.18, rate);
+
     if (theo.ringBox) theo.ringBox.visible = true;
+    if (theo.ringLidPivot) {
+      theo.ringLidPivot.rotation.x = THREE.MathUtils.lerp(0.05, 1.48, theo.ringOpenBlend);
+    }
+    if (theo.ringSparkles) {
+      theo.ringSparkles.visible = theo.ringOpenBlend > 0.2;
+      theo.ringSparkles.rotation.y = elapsed * 1.9;
+      theo.ringSparkles.rotation.z = elapsed * 1.2;
+      const pulse = (0.7 + 0.35 * Math.sin(elapsed * 5.2)) * theo.ringOpenBlend;
+      theo.ringSparkles.scale.setScalar(pulse);
+    }
+    if (theo.ringLight) {
+      theo.ringLight.intensity = 1.05 * theo.ringOpenBlend;
+    }
 
     luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.56, rate);
     luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0.08, rate);
@@ -534,7 +617,9 @@ export function updateCoupleAnimation(
     return;
   }
 
+  theo.ringOpenBlend = 0;
   if (theo.ringBox) theo.ringBox.visible = false;
+  if (theo.ringLight) theo.ringLight.intensity = 0;
 
   if (stage === 'kissing') {
     theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.17, rate);
@@ -600,9 +685,9 @@ export function updateCoupleAnimation(
   const waltzRise = (Math.sin(waltzPhase * 2) * 0.5 + 0.5) * 0.032;
   const waltzSway = Math.sin(waltzPhase) * 0.06;
 
-  // Root positions blend smoothly from hand-in-hand side-by-side (-0.25 / +0.25) to facing each other
-  const targetTheoX = THREE.MathUtils.lerp(-0.25, -0.23, d);
-  const targetLunaX = THREE.MathUtils.lerp(0.25, 0.23, d);
+  // Root positions: close side-by-side holding hands (-0.205 / +0.205) blending to facing each other during waltz
+  const targetTheoX = THREE.MathUtils.lerp(-0.205, -0.23, d);
+  const targetLunaX = THREE.MathUtils.lerp(0.205, 0.23, d);
   const targetTheoYaw = THREE.MathUtils.lerp(0, -Math.PI * 0.5, d);
   const targetLunaYaw = THREE.MathUtils.lerp(0, Math.PI * 0.5, d);
 
@@ -615,39 +700,43 @@ export function updateCoupleAnimation(
   luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, targetLunaYaw, rate);
 
   const cycle = elapsed * 7.4;
+  // Synchronized shared swing of the joined center hands
+  const joinedSwing = Math.sin(cycle) * 0.22;
+
   [theo, luna].forEach((av, idx) => {
     av.walkBlend = THREE.MathUtils.damp(av.walkBlend, walkSpeed, 6.5, dt);
     const b = av.walkBlend * (1 - d);
-    const phase = cycle + idx * 0.12;
-    const walkLeg = Math.sin(phase) * 0.45 * b;
-    const walkBob = Math.abs(Math.sin(phase)) * 0.032 * b + idleBreath * (1 - b);
+    // Equal-pace leg stride so the couple walks in perfect lockstep
+    const legSwing = Math.sin(cycle) * 0.45 * b;
+    const walkBob = Math.abs(Math.sin(cycle)) * 0.03 * b + idleBreath * (1 - b);
 
-    const stepDir = idx === 0 ? waltzStep : -waltzStep;
+    const stepDir = idx === 0 ? legSwing : legSwing;
+    const waltzLeg = idx === 0 ? waltzStep : -waltzStep;
     const swayDir = idx === 0 ? waltzSway : -waltzSway;
 
     av.bodyPivot.position.y = THREE.MathUtils.lerp(walkBob, waltzRise, d);
     av.bodyPivot.rotation.z = THREE.MathUtils.lerp(0, swayDir, d);
-    av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(walkLeg, stepDir, d);
-    av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(-walkLeg, -stepDir, d);
+    av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(stepDir, waltzLeg, d);
+    av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(-stepDir, -waltzLeg, d);
 
-    const idleHead = Math.sin(elapsed * 1.6 + idx) * 0.025 * (1 - b * 0.5);
+    const idleHead = Math.sin(elapsed * 1.6 + idx * 0.6) * 0.022 * (1 - b * 0.5);
     const danceHead = Math.sin(waltzPhase * 0.5 + idx) * 0.05;
     av.headGroup.rotation.x = THREE.MathUtils.lerp(idleHead, danceHead, d);
 
     if (!av.isRightPartner) {
-      const walkRightX = 0.08 + walkLeg * 0.2;
-      const walkLeftX = -walkLeg * 0.55;
-      // Right hand clasps partner's left hand extended, left arm holds waist/shoulder
+      // Partner 1 right hand links inward to x=0, swings in exact sync with Partner 2's left hand
+      const walkRightX = 0.14 + joinedSwing * b;
+      const walkLeftX = -legSwing * 0.55;
       av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, 0.92 + waltzSway * 0.4, d);
-      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0.2, 0.28, d);
+      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0.24, 0.28, d);
       av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, 0.78 - waltzSway * 0.3, d);
       av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(0, -0.34, d);
     } else {
-      const walkLeftX = 0.08 - walkLeg * 0.2;
-      const walkRightX = walkLeg * 0.55;
-      // Left hand clasps partner's right hand, right arm rests on shoulder
+      // Partner 2 left hand links inward to x=0, swinging identically with Partner 1's right hand
+      const walkLeftX = 0.14 + joinedSwing * b;
+      const walkRightX = legSwing * 0.55;
       av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(walkLeftX, 0.92 - waltzSway * 0.4, d);
-      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(-0.2, -0.28, d);
+      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(-0.24, -0.28, d);
       av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(walkRightX, 0.82 + waltzSway * 0.3, d);
       av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(0, 0.34, d);
     }
