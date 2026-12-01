@@ -254,6 +254,36 @@ class MuseumAudioEngine {
     );
   }
 
+  public playShutterClick(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Two-stage mechanical camera shutter click (short filtered noise + crisp transient)
+    const sampleRate = ctx.sampleRate;
+    const len = Math.floor(sampleRate * 0.09);
+    const buffer = ctx.createBuffer(1, len, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = i < len * 0.35 ? Math.exp(-i / (sampleRate * 0.008)) : Math.exp(-(i - len * 0.35) / (sampleRate * 0.01));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2600;
+    bp.Q.value = 1.2;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(this.muted ? 0.05 : 0.28, now);
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
   public playHeartbeat(volumeScale = 0.65, ignoreMusicMute = false): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

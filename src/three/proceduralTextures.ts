@@ -1070,4 +1070,222 @@ export function drawNeonSignCanvas(
   ctx.restore();
 }
 
+function drawJamdaniPaisley(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  fillCol: string,
+  strokeCol: string
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = fillCol;
+  ctx.strokeStyle = strokeCol;
+  ctx.lineWidth = Math.max(1.2, size * 0.08);
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 0.55);
+  ctx.bezierCurveTo(size * 0.45, -size * 0.35, size * 0.5, size * 0.25, 0, size * 0.55);
+  ctx.bezierCurveTo(-size * 0.45, size * 0.35, -size * 0.35, -size * 0.15, 0, -size * 0.55);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff7f8';
+  ctx.beginPath();
+  ctx.arc(0, size * 0.08, size * 0.14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function createRedPrintedPanjabiTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich crimson red cotton base matching the photo's Panjabi
+  const bg = ctx.createLinearGradient(0, 0, 512, 512);
+  bg.addColorStop(0, '#ca1f37');
+  bg.addColorStop(0.5, '#be1a30');
+  bg.addColorStop(1, '#c81d34');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const ink = 'rgba(255, 224, 230, 0.86)';
+  const faintInk = 'rgba(255, 200, 212, 0.58)';
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+
+  // Traditional block-print vertical & grid panels
+  const cell = 64;
+  for (let gy = 0; gy < 512; gy += cell) {
+    for (let gx = 0; gx < 512; gx += cell) {
+      const idx = (gx / cell + gy / cell) % 4;
+      ctx.save();
+      ctx.translate(gx, gy);
+
+      ctx.strokeStyle = faintInk;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(3, 3, cell - 6, cell - 6);
+
+      ctx.strokeStyle = ink;
+      ctx.fillStyle = ink;
+      if (idx === 0) {
+        // Diamond floral lattice
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cell / 2, 10);
+        ctx.lineTo(cell - 10, cell / 2);
+        ctx.lineTo(cell / 2, cell - 10);
+        ctx.lineTo(10, cell / 2);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cell / 2, cell / 2, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (idx === 1) {
+        // Triangle temple zig-zag rows
+        ctx.lineWidth = 1.4;
+        for (let r = 14; r <= 50; r += 18) {
+          for (let tx = 10; tx <= 46; tx += 12) {
+            ctx.beginPath();
+            ctx.moveTo(tx, r + 6);
+            ctx.lineTo(tx + 5, r - 4);
+            ctx.lineTo(tx + 10, r + 6);
+            ctx.closePath();
+            ctx.stroke();
+          }
+        }
+      } else if (idx === 2) {
+        // Concentric geometric motif with dots
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(14, 14, cell - 28, cell - 28);
+        ctx.strokeRect(22, 22, cell - 44, cell - 44);
+        for (let d = 12; d <= 52; d += 10) {
+          ctx.beginPath();
+          ctx.arc(d, 9, 1.8, 0, Math.PI * 2);
+          ctx.arc(d, 55, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // Fine vertical dotted stripes & paisley sprig
+        ctx.lineWidth = 1.4;
+        for (let lx = 12; lx <= 52; lx += 10) {
+          ctx.beginPath();
+          ctx.moveTo(lx, 10);
+          ctx.lineTo(lx, 54);
+          ctx.stroke();
+        }
+        drawJamdaniPaisley(ctx, cell / 2, cell / 2, 18, ink, '#a41428');
+      }
+      ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+export function createWhitePinkJamdaniSareeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Crisp ivory-white cotton Jamdani saree base
+  ctx.fillStyle = '#f8f5ef';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Delicate subtle pleated shading lines
+  ctx.strokeStyle = 'rgba(218, 208, 198, 0.35)';
+  ctx.lineWidth = 2;
+  for (let x = 16; x < 512; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 420);
+    ctx.stroke();
+  }
+
+  // Scattered tiny crimson-pink floral buti across the body
+  for (let y = 44; y < 380; y += 72) {
+    for (let x = 32; x < 512; x += 72) {
+      const ox = x + ((y / 72) % 2) * 32;
+      ctx.fillStyle = '#df3156';
+      ctx.beginPath();
+      ctx.arc(ox, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f06c88';
+      for (let p = 0; p < 4; p++) {
+        const a = (p / 4) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(ox + Math.cos(a) * 5.5, y + Math.sin(a) * 5.5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Rose-crimson Jamdani paisley & scalloped border along lower hem (y = 392..512)
+  ctx.fillStyle = '#d9284c';
+  ctx.fillRect(0, 398, 512, 12);
+  ctx.fillRect(0, 492, 512, 20);
+
+  ctx.fillStyle = '#fdf4f6';
+  ctx.fillRect(0, 410, 512, 82);
+
+  for (let x = 24; x < 512; x += 48) {
+    drawJamdaniPaisley(ctx, x, 451, 34, '#e33b60', '#c41e42');
+    ctx.fillStyle = '#e33b60';
+    ctx.beginPath();
+    ctx.arc(x + 24, 420, 4, 0, Math.PI * 2);
+    ctx.arc(x + 24, 482, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+export function createPinkJamdaniPalluTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f8f5ef';
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Crimson-pink striped Jamdani edges
+  ctx.fillStyle = '#dd294f';
+  ctx.fillRect(0, 0, 22, 512);
+  ctx.fillRect(234, 0, 22, 512);
+
+  ctx.strokeStyle = '#e54e6e';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(28, 0, 200, 512);
+
+  // Ornate pink paisley & diamond Jamdani weave along the pallu drape
+  for (let y = 32; y < 500; y += 58) {
+    drawJamdaniPaisley(ctx, 76, y, 28, '#e33b60', '#bf1d41');
+    drawJamdaniPaisley(ctx, 180, y, 28, '#e33b60', '#bf1d41');
+    ctx.fillStyle = '#df2c52';
+    ctx.beginPath();
+    ctx.arc(128, y + 18, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+
 

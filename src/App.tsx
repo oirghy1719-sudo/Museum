@@ -6,12 +6,14 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Download,
   Heart,
   Loader2,
   Music2,
   Pause,
   Play,
   RotateCcw,
+  Share2,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -144,6 +146,12 @@ export default function App() {
   const [flashEnding, setFlashEnding] = useState(false);
   const [countdownStep, setCountdownStep] = useState<'3' | '2' | '1' | 'curtain_open'>('3');
 
+  // Post-dance Hand-Heart Photo, Camera Flash, Ring-Giving Notice & Share Feedback
+  const [capturedPhotoUrl, setCapturedPhotoUrl] = useState<string | null>(null);
+  const [heartFlashActive, setHeartFlashActive] = useState(false);
+  const [ringGivenNotice, setRingGivenNotice] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+
   const joystickVecRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const ytPlayerRef = useRef<YouTubeMusicHandle | null>(null);
 
@@ -271,14 +279,36 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [stage]);
 
-  // Yes Slow Motion (~3.45s: 30% slow-mo low-angle orbit + confetti, then returns to kiss bar)
+  // Yes Celebration (~4.25s: kneeling ring-giving 0..2.15s + joyful standing celebration 2.15..4.25s)
   useEffect(() => {
-    if (stage !== 'yes_celebration') return;
+    if (stage !== 'yes_celebration') {
+      setRingGivenNotice(false);
+      return;
+    }
+    setRingGivenNotice(false);
+    const ringTimer = window.setTimeout(() => {
+      setRingGivenNotice(true);
+    }, 1200);
     const timer = window.setTimeout(() => {
       setStage((curr) => (curr === 'yes_celebration' ? 'kiss_prompt' : curr));
-    }, 3450);
-    return () => clearTimeout(timer);
+    }, 4250);
+    return () => {
+      window.clearTimeout(ringTimer);
+      window.clearTimeout(timer);
+    };
   }, [stage]);
+
+  useEffect(() => {
+    if (!heartFlashActive) return;
+    const timer = window.setTimeout(() => setHeartFlashActive(false), 450);
+    return () => clearTimeout(timer);
+  }, [heartFlashActive]);
+
+  useEffect(() => {
+    if (!shareFeedback) return;
+    const timer = window.setTimeout(() => setShareFeedback(null), 3000);
+    return () => clearTimeout(timer);
+  }, [shareFeedback]);
 
   // Kissing scene (~4.6s) -> automatically begins romantic Western ballroom dance
   useEffect(() => {
@@ -542,6 +572,9 @@ export default function App() {
       ytPlayerRef.current?.resume();
     }
     setCustomizeOpen(false);
+    setCapturedPhotoUrl(null);
+    setHeartFlashActive(false);
+    setShareFeedback(null);
     setLoveMeter((prev) => (prev.danced ? prev : { ...prev, danced: true }));
     setStage('dance');
   };
@@ -556,7 +589,22 @@ export default function App() {
 
   const handleFinishDance = useCallback(() => {
     setLoveMeter((prev) => (prev.danced ? prev : { ...prev, danced: true }));
-    setStage((curr) => (curr === 'dance' ? 'final' : curr));
+    setCapturedPhotoUrl(null);
+    setHeartFlashActive(false);
+    setShareFeedback(null);
+    setStage((curr) => (curr === 'dance' ? 'heart_pose' : curr));
+  }, []);
+
+  const handleTriggerHeartFlash = useCallback(() => {
+    setHeartFlashActive(true);
+  }, []);
+
+  const handleCaptureHeartPhoto = useCallback((dataUrl: string) => {
+    setCapturedPhotoUrl(dataUrl);
+  }, []);
+
+  const handleFinishHeartPose = useCallback(() => {
+    setStage((curr) => (curr === 'heart_pose' ? 'final' : curr));
   }, []);
 
   const handleDanceAgain = () => {
@@ -567,6 +615,9 @@ export default function App() {
     if (musicPaused) {
       ytPlayerRef.current?.resume();
     }
+    setCapturedPhotoUrl(null);
+    setHeartFlashActive(false);
+    setShareFeedback(null);
     setStage('dance');
   };
 
@@ -577,6 +628,9 @@ export default function App() {
     setActiveCaption(null);
     setAutoTourPaused(false);
     setLightboxIndex(null);
+    setCapturedPhotoUrl(null);
+    setHeartFlashActive(false);
+    setShareFeedback(null);
     setIntroCurtainVisible(false);
     setIntroNonce((n) => n + 1);
     setStage('intro');
@@ -670,8 +724,62 @@ export default function App() {
     setActiveCaption(null);
     setAutoTourPaused(false);
     setLightboxIndex(null);
+    setCapturedPhotoUrl(null);
+    setHeartFlashActive(false);
+    setShareFeedback(null);
     setTourRequest({ type: 'reset', nonce: Date.now() });
     setStage('tour');
+  };
+
+  const handleSaveFramedPhoto = () => {
+    if (!capturedPhotoUrl) return;
+    const a = document.createElement('a');
+    a.href = capturedPhotoUrl;
+    a.download = `${yourName}-${partnerName}-forever.png`
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const handleShareFramedPhoto = async () => {
+    const shareTitle = `${displayCoupleNames} — ${museumTitle}`;
+    const shareText = t.finalForeverHeadline(yourName, partnerName);
+    try {
+      if (
+        capturedPhotoUrl &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function'
+      ) {
+        const res = await fetch(capturedPhotoUrl);
+        const blob = await res.blob();
+        const file = new File([blob], 'our-museum-forever.png', { type: 'image/png' });
+        const canShareFiles =
+          typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
+        if (canShareFiles) {
+          await navigator.share({ title: shareTitle, text: shareText, files: [file] });
+          setShareFeedback(t.sharedNotice);
+          return;
+        }
+        await navigator.share({ title: shareTitle, text: shareText, url: window.location.href });
+        setShareFeedback(t.sharedNotice);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: shareTitle, text: shareText, url: window.location.href });
+        setShareFeedback(t.sharedNotice);
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setShareFeedback(t.linkCopied);
+    } catch {
+      handleSaveFramedPhoto();
+    }
   };
 
   const handleAddDecor = (type: DecorItemType) => {
@@ -850,6 +958,20 @@ export default function App() {
                 stage === 'kiss_prompt' ||
                 stage === 'kissing' ||
                 stage === 'accepted' ||
+                stage === 'heart_pose' ||
+                stage === 'final'
+              }
+              proposalCurtainOpen={
+                (stage === 'countdown' && countdownStep === 'curtain_open') ||
+                stage === 'ring_closeup' ||
+                stage === 'proposing' ||
+                stage === 'proposal_modal' ||
+                stage === 'yes_celebration' ||
+                stage === 'kiss_prompt' ||
+                stage === 'kissing' ||
+                stage === 'accepted' ||
+                stage === 'dance' ||
+                stage === 'heart_pose' ||
                 stage === 'final'
               }
               autoTourPaused={autoTourPaused}
@@ -869,6 +991,9 @@ export default function App() {
               onActiveFrameCaption={setActiveCaption}
               onFinishDance={handleFinishDance}
               onStopDance={handleStopDance}
+              onTriggerHeartFlash={handleTriggerHeartFlash}
+              onCaptureHeartPhoto={handleCaptureHeartPhoto}
+              onFinishHeartPose={handleFinishHeartPose}
               onSelectDecor={setSelectedDecorId}
               onMoveDecor={handleMoveDecor}
               onWebglError={setWebglError}
@@ -880,6 +1005,7 @@ export default function App() {
             stage !== 'intro' &&
             stage !== 'memory_flash' &&
             stage !== 'countdown' &&
+            stage !== 'heart_pose' &&
             stage !== 'final' && (
               <LoveMeterWidget
                 language={customization.language}
@@ -1016,23 +1142,17 @@ export default function App() {
             );
           })()}
 
-          {/* Countdown ("3... 2... 1...") + Sliding Velvet Curtains */}
+          {/* Countdown ("3... 2... 1...") + 3D Velvet Curtain Reveal on Proposal Board */}
           {stage === 'countdown' && (
-            <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden flex items-center justify-center">
-              <div
-                className={`absolute inset-y-0 left-0 w-1/2 bg-[#3d101c] border-r-4 border-[#d4a64a] transition-transform duration-1000 ease-in-out ${
-                  countdownStep === 'curtain_open' ? '-translate-x-full' : 'translate-x-0'
-                }`}
-              />
-              <div
-                className={`absolute inset-y-0 right-0 w-1/2 bg-[#3d101c] border-l-4 border-[#d4a64a] transition-transform duration-1000 ease-in-out ${
-                  countdownStep === 'curtain_open' ? 'translate-x-full' : 'translate-x-0'
-                }`}
-              />
+            <div
+              className={`pointer-events-none fixed inset-0 z-30 flex items-center justify-center transition-colors duration-700 ${
+                countdownStep === 'curtain_open' ? 'bg-transparent' : 'bg-[#0d0b0c]/32'
+              }`}
+            >
               {countdownStep !== 'curtain_open' && (
                 <div
                   key={countdownStep}
-                  className="relative z-10 font-serif-display text-8xl sm:text-9xl font-semibold text-[#fbf6ed] animate-countdown-pop select-none"
+                  className="relative z-10 font-serif-display text-8xl sm:text-9xl font-semibold text-[#fbf6ed] drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)] animate-countdown-pop select-none"
                 >
                   {countdownStep}
                 </div>
@@ -1250,15 +1370,16 @@ export default function App() {
             </div>
           )}
 
-          {/* Stage 3.5: Slow Motion Celebration Banner on Yes */}
+          {/* Stage 3.5: Ring-Giving & Celebration Banner on Yes */}
           {stage === 'yes_celebration' && (
             <div className="pointer-events-none fixed inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-4">
-              <div className="rounded-full bg-[#161517]/88 border border-[#f47296]/50 text-[#fbf8f3] px-6 py-2.5 shadow-2xl flex items-center gap-2.5">
-                <Heart className="w-4 h-4 text-[#f47296] fill-[#f47296]" />
-                <span className="font-serif-display text-lg sm:text-xl font-semibold tracking-wide">
-                  {t.proposalAccepted}
+              <div className="rounded-full bg-[#161517]/90 border border-[#f47296]/50 text-[#fbf8f3] px-6 py-2.5 shadow-2xl flex items-center gap-2.5">
+                <Heart className="w-4 h-4 text-[#f47296] fill-[#f47296] shrink-0" />
+                <span className="font-serif-display text-base sm:text-xl font-semibold tracking-wide">
+                  {ringGivenNotice
+                    ? t.ringGivenCaption(yourName, partnerName)
+                    : t.proposalAccepted}
                 </span>
-                <span className="text-xs text-[#e2d8cb]">· {yourName}</span>
               </div>
             </div>
           )}
@@ -1322,16 +1443,60 @@ export default function App() {
             </div>
           )}
 
-          {/* Stage 6: Final Screen after Romantic Ballroom Dance */}
+          {/* Stage 5.5: Smiling Hand-Heart Photo Pose + Camera Flash */}
+          {stage === 'heart_pose' && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
+              <div className="rounded-full bg-[#161517]/90 border border-[#d4a64a]/50 text-[#fbf8f3] px-6 py-2.5 shadow-xl text-sm font-serif-display tracking-wide">
+                {t.heartPoseCaption}
+              </div>
+            </div>
+          )}
+
+          {heartFlashActive && (
+            <div className="pointer-events-none fixed inset-0 z-40 bg-white/95 animate-pulse" />
+          )}
+
+          {/* Stage 6: Final Screen with Framed Hand-Heart Keepsake Photo & Share Options */}
           {stage === 'final' && (
-            <div className="fixed inset-0 z-30 bg-[#0d0b0c]/84 flex flex-col items-center justify-center px-6 text-center animate-memory-card">
+            <div className="fixed inset-0 z-30 bg-[#0d0b0c]/88 overflow-y-auto flex flex-col items-center justify-center px-5 py-6 text-center animate-memory-card">
+              {capturedPhotoUrl && (
+                <div className="mb-5 w-full max-w-[260px] sm:max-w-[310px] rounded-xl border border-[#d4a64a]/55 bg-[#1b1512] p-2 shadow-2xl">
+                  <img
+                    src={capturedPhotoUrl}
+                    alt={displayCoupleNames}
+                    className="w-full h-auto rounded-lg block"
+                  />
+                </div>
+              )}
+
               <p className="text-xs tracking-[0.22em] uppercase text-[#c9aa6e]">
                 {museumTitle}
               </p>
-              <h2 className="mt-3 max-w-2xl font-serif-display text-3xl sm:text-5xl font-semibold text-[#fbf7ef] leading-snug">
+              <h2 className="mt-2 max-w-2xl font-serif-display text-2xl sm:text-4xl font-semibold text-[#fbf7ef] leading-snug">
                 {t.finalForeverHeadline(yourName, partnerName)}
               </h2>
-              <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleShareFramedPhoto()}
+                  className="px-5 py-2.5 rounded-full bg-[#d4a64a] hover:bg-[#c39539] text-[#181617] text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{t.sharePhoto}</span>
+                </button>
+
+                {capturedPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={handleSaveFramedPhoto}
+                    className="px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-[#FAF6EF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{t.savePhoto}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleReplayFullExperience}
@@ -1340,6 +1505,7 @@ export default function App() {
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>{t.replay}</span>
                 </button>
+
                 <button
                   type="button"
                   onClick={handleDanceAgain}
@@ -1349,6 +1515,10 @@ export default function App() {
                   <span>{t.danceAgain}</span>
                 </button>
               </div>
+
+              {shareFeedback && (
+                <p className="mt-3 text-xs font-medium text-[#f2d994]">{shareFeedback}</p>
+              )}
             </div>
           )}
 

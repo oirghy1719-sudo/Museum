@@ -101,6 +101,13 @@ export interface Translations {
   replay: string;
   danceAgain: string;
   finalForeverHeadline: (yourName: string, partnerName: string) => string;
+  heartPoseCaption: string;
+  ringGivenCaption: (yourName: string, partnerName: string) => string;
+  photoFrameLabel: string;
+  sharePhoto: string;
+  savePhoto: string;
+  sharedNotice: string;
+  linkCopied: string;
 }
 
 const EN: Translations = {
@@ -228,6 +235,13 @@ const EN: Translations = {
   replay: 'Replay',
   danceAgain: 'Dance again',
   finalForeverHeadline: (a, b) => `${a} & ${b}, forever starts now`,
+  heartPoseCaption: 'Say cheese! Make a heart together ❤️',
+  ringGivenCaption: (a, b) => `${a} slipped the ring onto ${b}'s finger 💍`,
+  photoFrameLabel: 'Framed Forever',
+  sharePhoto: 'Share',
+  savePhoto: 'Save Photo',
+  sharedNotice: 'Shared!',
+  linkCopied: 'Link copied!',
 };
 
 const BN: Translations = {
@@ -355,6 +369,13 @@ const BN: Translations = {
   replay: 'আবার দেখুন',
   danceAgain: 'আবার নাচুন',
   finalForeverHeadline: (a, b) => `${a} ও ${b}, চিরকালের শুরু এখন`,
+  heartPoseCaption: 'হাসি মুখে দুজনে মিলে হার্ট পোজ দিন ❤️',
+  ringGivenCaption: (a, b) => `${a}, ${b}-কে আংটি পরিয়ে দিলো 💍`,
+  photoFrameLabel: 'আমাদের চিরন্তন স্মৃতি',
+  sharePhoto: 'শেয়ার করুন',
+  savePhoto: 'ছবি সেভ করুন',
+  sharedNotice: 'শেয়ার হয়েছে!',
+  linkCopied: 'লিঙ্ক কপি হয়েছে!',
 };
 
 export function getTranslations(lang: LanguageCode): Translations {

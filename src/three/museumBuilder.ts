@@ -13,6 +13,7 @@ import {
   buildCushionedBench,
   buildGlassDisplayCase,
   buildMarblePlinthWithSculpture,
+  buildProposalRevealCurtains,
   buildReceptionDesk,
   buildStatementChandelier,
   buildVelvetDrapes,
@@ -127,7 +128,8 @@ export interface MuseumSceneHandles {
     petalMode: PetalRainMode,
     couplePos: THREE.Vector3,
     neonActive: boolean,
-    danceActive?: boolean
+    danceActive?: boolean,
+    proposalCurtainOpen?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -1791,6 +1793,10 @@ export function buildVideoMuseumScene(
   proposalScreenMesh.layers.enable(1);
   scene.add(proposalScreenMesh);
 
+  const proposalRevealCurtains = buildProposalRevealCurtains(2.26, backWallZ, mats, track);
+  scene.add(proposalRevealCurtains.group);
+  let proposalCurtainProgress = 0;
+
   const mirrorProposalScreen = new THREE.Mesh(
     track(new THREE.PlaneGeometry(4.98, 2.56)),
     track(
@@ -2494,10 +2500,27 @@ export function buildVideoMuseumScene(
     burstConfetti: (origin, count = 68) => {
       petalAndConfetti.burstConfetti(origin, count);
     },
-    updateParticles: (dt, elapsed, heartOrigin, petalMode, couplePos, neonActive, danceActive = false) => {
+    updateParticles: (
+      dt,
+      elapsed,
+      heartOrigin,
+      petalMode,
+      couplePos,
+      neonActive,
+      danceActive = false,
+      proposalCurtainOpen = false
+    ) => {
       if (starCeilingSystem) {
         starCeilingSystem.update(dt, elapsed, currentStarCeilings);
       }
+
+      proposalCurtainProgress = THREE.MathUtils.damp(
+        proposalCurtainProgress,
+        proposalCurtainOpen ? 1 : 0,
+        2.9,
+        dt
+      );
+      proposalRevealCurtains.setOpenProgress(proposalCurtainProgress);
 
       hangingOrnaments.update(elapsed);
       nameNeonSign.update(dt, elapsed, neonActive);

@@ -695,6 +695,87 @@ export function buildVelvetDrapes(
   return grp;
 }
 
+export interface ProposalRevealCurtains {
+  group: THREE.Group;
+  setOpenProgress: (openProgress: number) => void;
+}
+
+/**
+ * 3D velvet stage curtains positioned directly in front of the proposal board.
+ * Keeps the "Will you marry me?" screen hidden until the proposal reveal,
+ * then smoothly parts open to reveal the board.
+ */
+export function buildProposalRevealCurtains(
+  screenCenterY: number,
+  backWallZ: number,
+  mats: MuseumMaterialPalette,
+  track: TrackFn
+): ProposalRevealCurtains {
+  const grp = new THREE.Group();
+  const halfSpan = 2.82;
+  const curtainH = 3.24;
+  const zPos = backWallZ + 0.48;
+  const pleatCount = 9;
+  const stepW = halfSpan / pleatCount;
+
+  const panelGeo = track(new THREE.BoxGeometry(halfSpan, curtainH, 0.08));
+  const pleatGeo = track(new THREE.CylinderGeometry(0.11, 0.13, curtainH, 10));
+  const trimGeo = track(new THREE.BoxGeometry(0.06, curtainH, 0.105));
+
+  const buildHalf = (dir: -1 | 1) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(dir * halfSpan, screenCenterY, zPos);
+
+    // Solid backing cloth so no lettering shows through seams when closed
+    const backing = new THREE.Mesh(panelGeo, mats.velvetCrimson);
+    backing.position.set(-dir * (halfSpan / 2), 0, -0.02);
+    pivot.add(backing);
+
+    // Rich pleated folds
+    for (let i = 0; i < pleatCount; i++) {
+      const lx = -dir * ((i + 0.5) * stepW);
+      const pleat = new THREE.Mesh(pleatGeo, mats.velvetCrimson);
+      pleat.scale.set(1.05, 1, 0.65);
+      pleat.position.set(lx, 0, 0.025 + (i % 2) * 0.015);
+      pivot.add(pleat);
+    }
+
+    // Gold inner edge trim & waist tie tassel
+    const innerTrim = new THREE.Mesh(trimGeo, mats.gold);
+    innerTrim.position.set(-dir * (halfSpan - 0.025), 0, 0.04);
+    pivot.add(innerTrim);
+
+    grp.add(pivot);
+    return pivot;
+  };
+
+  const leftHalf = buildHalf(-1);
+  const rightHalf = buildHalf(1);
+
+  // Slim top gold pelmet rail framing the reveal curtain
+  const pelmet = new THREE.Mesh(
+    track(new THREE.BoxGeometry(halfSpan * 2 + 0.32, 0.14, 0.18)),
+    mats.gold
+  );
+  pelmet.position.set(0, screenCenterY + curtainH / 2 + 0.04, zPos + 0.02);
+  grp.add(pelmet);
+
+  const setOpenProgress = (openProgress: number) => {
+    const p = THREE.MathUtils.clamp(openProgress, 0, 1);
+    const eased = p * p * (3 - 2 * p);
+    const scaleX = THREE.MathUtils.lerp(1.0, 0.16, eased);
+    leftHalf.scale.x = scaleX;
+    rightHalf.scale.x = scaleX;
+    // Slight forward gather thickness as velvet bunches up
+    const scaleZ = THREE.MathUtils.lerp(1.0, 1.45, eased);
+    leftHalf.scale.z = scaleZ;
+    rightHalf.scale.z = scaleZ;
+  };
+
+  setOpenProgress(0);
+  return { group: grp, setOpenProgress };
+}
+
 /**
  * Circular two-tier marble dais at the center of the Proposal Hall.
  */
