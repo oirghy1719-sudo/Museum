@@ -17,31 +17,60 @@ export function createMuseumFloorTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Pale warm marble base (bright, clean, no film grain or noise)
-  ctx.fillStyle = '#f3efe8';
+  // Polished white-and-pink marble base (clean, luminous, no film grain)
+  const baseGrad = ctx.createLinearGradient(0, 0, 512, 512);
+  baseGrad.addColorStop(0, '#fcf8f9');
+  baseGrad.addColorStop(0.38, '#f8edf0');
+  baseGrad.addColorStop(0.72, '#fbf6f7');
+  baseGrad.addColorStop(1, '#f6e7eb');
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle soft marble veining
-  ctx.strokeStyle = 'rgba(182, 168, 148, 0.14)';
-  ctx.lineWidth = 2;
-  for (let v = 0; v < 5; v++) {
+  // Soft blush-pink marble clouding patches
+  const clouds: Array<[number, number, number, string]> = [
+    [130, 140, 165, 'rgba(242, 204, 214, 0.22)'],
+    [390, 360, 185, 'rgba(238, 196, 209, 0.2)'],
+    [400, 110, 120, 'rgba(246, 224, 216, 0.18)'],
+    [110, 410, 130, 'rgba(240, 206, 216, 0.16)'],
+  ];
+  clouds.forEach(([cx, cy, r, col]) => {
+    const cg = ctx.createRadialGradient(cx, cy, 8, cx, cy, r);
+    cg.addColorStop(0, col);
+    cg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = cg;
+    ctx.fillRect(0, 0, 512, 512);
+  });
+
+  // Delicate rose-taupe & pale-gold marble veining
+  for (let v = 0; v < 7; v++) {
     ctx.beginPath();
-    const startY = 40 + v * 96;
+    const startY = 24 + v * 74;
+    ctx.strokeStyle =
+      v % 3 === 0 ? 'rgba(206, 164, 152, 0.16)' : 'rgba(196, 146, 162, 0.19)';
+    ctx.lineWidth = v % 2 === 0 ? 1.8 : 1.1;
     ctx.moveTo(0, startY);
     ctx.bezierCurveTo(
-      150,
-      startY + (v % 2 === 0 ? 22 : -22),
-      340,
-      startY + (v % 2 === 0 ? -18 : 18),
+      140,
+      startY + (v % 2 === 0 ? 28 : -24),
+      330,
+      startY + (v % 2 === 0 ? -22 : 26),
       512,
-      startY + 8
+      startY + (v % 2 === 0 ? 10 : -12)
     );
+    ctx.stroke();
+
+    // Fine branching secondary vein
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(210, 175, 182, 0.12)';
+    ctx.lineWidth = 0.8;
+    ctx.moveTo(180 + v * 14, startY + (v % 2 === 0 ? 12 : -10));
+    ctx.quadraticCurveTo(280, startY + (v % 2 === 0 ? 44 : -38), 430, startY + 28);
     ctx.stroke();
   }
 
-  // Clean large marble slab seams
-  ctx.strokeStyle = 'rgba(170, 156, 136, 0.18)';
-  ctx.lineWidth = 1.5;
+  // Polished marble tile seams
+  ctx.strokeStyle = 'rgba(198, 170, 176, 0.22)';
+  ctx.lineWidth = 1.4;
   for (let i = 0; i <= 512; i += 128) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
@@ -622,4 +651,99 @@ export function drawSecretBannerCanvas(
   ctx.font = `600 ${fontSize}px "Cormorant Garamond", Georgia, serif`;
   ctx.fillText(safeMsg, w / 2, h / 2, w - 190);
 }
+
+function strokeNeonHeartOutline(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(size / 24, size / 24);
+  ctx.beginPath();
+  ctx.moveTo(0, 8);
+  ctx.bezierCurveTo(-14, -2, -14, -15, 0, -7);
+  ctx.bezierCurveTo(14, -15, 14, -2, 0, 8);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawNeonSignCanvas(
+  canvas: HTMLCanvasElement,
+  yourName: string,
+  partnerName: string
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Deep smoked rose-plum backing so warm pink neon stays crisp and readable
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#221019');
+  bg.addColorStop(0.5, '#2d1321');
+  bg.addColorStop(1, '#200f18');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle soft radial warm pink ambient behind text
+  const amb = ctx.createRadialGradient(w / 2, h / 2, 24, w / 2, h / 2, w * 0.46);
+  amb.addColorStop(0, 'rgba(255, 110, 168, 0.24)');
+  amb.addColorStop(1, 'rgba(255, 110, 168, 0)');
+  ctx.fillStyle = amb;
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer neon rounded border
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.shadowColor = '#ff5a9c';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = '#ff7eb3';
+  ctx.lineWidth = 4;
+  drawRoundedRect(ctx, 18, 18, w - 36, h - 36, 26);
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#ffe5f0';
+  ctx.lineWidth = 1.6;
+  drawRoundedRect(ctx, 18, 18, w - 36, h - 36, 26);
+  ctx.stroke();
+
+  // Flanking neon heart outlines
+  ctx.shadowColor = '#ff4d94';
+  ctx.shadowBlur = 18;
+  ctx.strokeStyle = '#ff80b5';
+  ctx.lineWidth = 5;
+  strokeNeonHeartOutline(ctx, 96, h / 2 + 4, 48);
+  strokeNeonHeartOutline(ctx, w - 96, h / 2 + 4, 48);
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#fff0f6';
+  ctx.lineWidth = 2;
+  strokeNeonHeartOutline(ctx, 96, h / 2 + 4, 48);
+  strokeNeonHeartOutline(ctx, w - 96, h / 2 + 4, 48);
+
+  // Main neon text: "{YourName} + {PartnerName}"
+  const label = `${yourName.trim() || 'Partner 1'} + ${partnerName.trim() || 'Partner 2'}`;
+  const fontSize = label.length > 28 ? 50 : label.length > 20 ? 60 : 70;
+  ctx.font = `600 ${fontSize}px "Cormorant Garamond", Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Soft outer warm pink glow
+  ctx.shadowColor = '#ff4f95';
+  ctx.shadowBlur = 22;
+  ctx.fillStyle = '#ff7cb2';
+  ctx.fillText(label, w / 2, h / 2 + 2, w - 250);
+
+  // Inner bright legible filament
+  ctx.shadowColor = '#ff9dc6';
+  ctx.shadowBlur = 6;
+  ctx.fillStyle = '#fff1f7';
+  ctx.fillText(label, w / 2, h / 2 + 2, w - 250);
+  ctx.restore();
+}
+
 

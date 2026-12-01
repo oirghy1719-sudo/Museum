@@ -11,6 +11,7 @@ export type AvatarStage =
   | 'ring_closeup'
   | 'proposing'
   | 'proposal_modal'
+  | 'yes_celebration'
   | 'accepted'
   | 'kiss_prompt'
   | 'kissing';
@@ -54,6 +55,7 @@ export function createCoupleAvatar(
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.014;
+  shadow.renderOrder = 2;
   root.add(shadow);
 
   const skinMat = new THREE.MeshStandardMaterial({
@@ -652,6 +654,35 @@ export function updateCoupleAnimation(
 
     theo.headGroup.rotation.x = THREE.MathUtils.lerp(theo.headGroup.rotation.x, 0.07, rate);
     luna.headGroup.rotation.x = THREE.MathUtils.lerp(luna.headGroup.rotation.x, -0.06, rate);
+    return;
+  }
+
+  if (stage === 'yes_celebration') {
+    const joyBounce = Math.abs(Math.sin(elapsed * 3.4)) * 0.045;
+    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.34, rate);
+    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0.06, rate);
+    theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, -Math.PI * 0.44, rate);
+
+    luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.34, rate);
+    luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0.06, rate);
+    luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, Math.PI * 0.44, rate);
+
+    [theo, luna].forEach((av, idx) => {
+      av.bodyPivot.position.y = THREE.MathUtils.lerp(av.bodyPivot.position.y, joyBounce, rate);
+      av.bodyPivot.rotation.z = THREE.MathUtils.lerp(
+        av.bodyPivot.rotation.z,
+        Math.sin(elapsed * 2.4 + idx * Math.PI) * 0.05,
+        rate
+      );
+      av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(av.leftLegPivot.rotation.x, 0, rate);
+      av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(av.rightLegPivot.rotation.x, 0, rate);
+      // Warm joyful arms reaching out/up toward partner
+      av.leftArmPivot.rotation.x = THREE.MathUtils.lerp(av.leftArmPivot.rotation.x, 1.15, rate);
+      av.rightArmPivot.rotation.x = THREE.MathUtils.lerp(av.rightArmPivot.rotation.x, 1.15, rate);
+      av.leftArmPivot.rotation.z = THREE.MathUtils.lerp(av.leftArmPivot.rotation.z, -0.28, rate);
+      av.rightArmPivot.rotation.z = THREE.MathUtils.lerp(av.rightArmPivot.rotation.z, 0.28, rate);
+      av.headGroup.rotation.x = THREE.MathUtils.lerp(av.headGroup.rotation.x, -0.06, rate);
+    });
     return;
   }
 

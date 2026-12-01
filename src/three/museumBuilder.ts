@@ -19,6 +19,15 @@ import {
   drawSecretBannerCanvas,
   ProposalScreenOptions,
 } from './proceduralTextures';
+import {
+  buildFlowerTunnel,
+  buildHangingOrnaments,
+  buildNameNeonSign,
+  createInstancedPetalAndConfettiSystem,
+  createSculptedRoseGeometry,
+  PetalRainMode,
+  TunnelBounds,
+} from './romanticUpgrades';
 
 export interface ExhibitStop {
   index: number;
@@ -55,7 +64,9 @@ export interface MuseumSceneHandles {
     doorHalfWidth: number;
   };
   decorGroup: THREE.Group;
+  tunnelBounds: TunnelBounds;
   updateMuseumTitle: (title: string) => void;
+  updateCoupleNames: (yourName: string, partnerName: string) => void;
   updateProposalScreen: (opts: ProposalScreenOptions) => void;
   applyRoomThemes: (themes: RoomThemesMap) => Promise<void>;
   applyStarCeilings: (starCeilings: RoomStarCeilingsMap) => Promise<void>;
@@ -64,11 +75,14 @@ export interface MuseumSceneHandles {
   setSecretUnlocked: (unlocked: boolean) => void;
   updateSecretBanner: (message: string) => void;
   burstHearts: (origin: THREE.Vector3, count?: number) => void;
+  burstConfetti: (origin: THREE.Vector3, count?: number) => void;
   updateParticles: (
     dt: number,
     elapsed: number,
     heartOrigin: THREE.Vector3 | null,
-    petalOrigin: THREE.Vector3 | null
+    petalMode: PetalRainMode,
+    couplePos: THREE.Vector3,
+    neonActive: boolean
   ) => void;
   dispose: () => void;
 }
@@ -208,20 +222,27 @@ export function buildVideoMuseumScene(
   }
   scene.add(keyLight);
 
-  // Dynamic hall sizing for all Supabase memories
+  // Dynamic hall sizing for all Supabase memories (room for 7-arch Flower Tunnel before sanctuary)
   const bayCount = Math.max(1, Math.ceil(memories.length / 2));
   const baySpacing = 6.2;
   const doorZ = 11.4;
   const startGalleryZ = 5.4;
-  const proposalZ = startGalleryZ - bayCount * baySpacing - 4.4;
+  const proposalZ = startGalleryZ - bayCount * baySpacing - 5.2;
   const backWallZ = proposalZ - 3.6;
   const hallWidth = 11.6;
   const wallHeight = 4.6;
   const totalDepth = doorZ - backWallZ + 12;
   const centerZ = (doorZ + 7 + backWallZ) / 2;
 
-  // Center of the gallery aisle for Dance Moment
-  const danceCenterZ = Math.min(startGalleryZ + 1.8, (startGalleryZ + proposalZ) / 2 + 1.4);
+  // Center of the gallery aisle for Dance Moment (always clear of the Flower Tunnel)
+  const tunnelMaxPreviewZ = proposalZ + 9.4;
+  const danceCenterZ =
+    bayCount === 1
+      ? Math.max(tunnelMaxPreviewZ + 2.5, 8.0)
+      : Math.max(
+          tunnelMaxPreviewZ + 2.6,
+          Math.min(startGalleryZ + 1.8, (startGalleryZ + proposalZ) / 2 + 1.4)
+        );
   const danceCenter = new THREE.Vector3(0, 0, danceCenterZ);
 
   // Warm intro spill light inside threshold (ramps during intro door opening)
@@ -239,15 +260,19 @@ export function buildVideoMuseumScene(
     scene.add(danceSpotLight.target);
   }
 
-  // Pastel ivory, blush pink, warm-white & soft gold palette
+  // Polished White-and-Pink Marble Floor + Subtle Low-Cost Mirrored Reflection Layer
   const floorTex = track(createMuseumFloorTexture());
   floorTex.anisotropy = Math.min(maxAnisotropy, 8);
 
   const floorMat = track(
     new THREE.MeshStandardMaterial({
       map: floorTex,
-      roughness: 0.56,
-      metalness: 0.04,
+      roughness: 0.24,
+      metalness: 0.06,
+      envMapIntensity: 0.34,
+      transparent: true,
+      opacity: 0.87,
+      depthWrite: true,
     })
   );
   const warmWallMat = track(
@@ -278,7 +303,6 @@ export function buildVideoMuseumScene(
     new THREE.MeshStandardMaterial({ color: '#f5f0e7', roughness: 0.78 })
   );
 
-  // Pale Marble Floor
   const floor = new THREE.Mesh(
     track(new THREE.PlaneGeometry(hallWidth + 8, totalDepth)),
     floorMat
@@ -286,7 +310,19 @@ export function buildVideoMuseumScene(
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, 0, centerZ);
   floor.receiveShadow = !isSoftwareGl;
+  floor.renderOrder = 0;
   scene.add(floor);
+
+  // Faint planar reflection proxies placed under y=0 (blended softly at ~13% through marble)
+  const reflectionGroup = new THREE.Group();
+  scene.add(reflectionGroup);
+  const mirrorGoldMat = track(
+    new THREE.MeshBasicMaterial({ color: '#b5945c', side: THREE.DoubleSide })
+  );
+  const mirrorWoodMat = track(
+    new THREE.MeshBasicMaterial({ color: '#876040', side: THREE.DoubleSide })
+  );
+  const mirrorCeilingLights: THREE.Vector3[] = [];
 
   const insideLen = doorZ - backWallZ;
   const insideCenterZ = (doorZ + backWallZ) / 2;
@@ -418,6 +454,7 @@ export function buildVideoMuseumScene(
     const pLight = new THREE.PointLight('#ffe8cb', 0.72, 13, 1.8);
     pLight.position.set(0, wallHeight - 0.5, z);
     scene.add(pLight);
+    mirrorCeilingLights.push(new THREE.Vector3(0, wallHeight - 0.5, z));
 
     [-1, 1].forEach((side) => {
       if (side === 1 && Math.abs(z - secretDoorZ) < 2.2) return;
@@ -682,6 +719,28 @@ export function buildVideoMuseumScene(
     photoMesh.layers.enable(1);
     frameGroup.add(photoMesh);
 
+    // Subtle mirrored copy of the frame + photo + overhead light under y=0
+    const mirrorPhotoMat = track(
+      new THREE.MeshBasicMaterial({
+        map: fallbackTex,
+        color: '#dfd5d8',
+        side: THREE.DoubleSide,
+      })
+    );
+    const mirrorOuter = new THREE.Mesh(
+      frameOuterGeo,
+      idx % 2 === 0 ? mirrorGoldMat : mirrorWoodMat
+    );
+    mirrorOuter.position.set(xPos, -1.92, mountZ);
+    reflectionGroup.add(mirrorOuter);
+
+    const mirrorPhoto = new THREE.Mesh(photoPlaneGeo, mirrorPhotoMat);
+    mirrorPhoto.position.set(xPos, -1.92, mountZ + 0.048);
+    mirrorPhoto.scale.y = -1;
+    reflectionGroup.add(mirrorPhoto);
+
+    mirrorCeilingLights.push(new THREE.Vector3(xPos, 2.86, mountZ + 0.25));
+
     const url = getMemoryPhotoUrl(mem.image_path);
     if (url) {
       texLoader.load(
@@ -695,6 +754,8 @@ export function buildVideoMuseumScene(
           loadedTex.needsUpdate = true;
           photoMat.map = loadedTex;
           photoMat.needsUpdate = true;
+          mirrorPhotoMat.map = loadedTex;
+          mirrorPhotoMat.needsUpdate = true;
           disposables.push(loadedTex);
         },
         undefined,
@@ -778,7 +839,7 @@ export function buildVideoMuseumScene(
   });
   scene.add(benchGroup);
 
-  // Large Framed Proposal Wall Screen
+  // Large Framed Proposal Wall Screen (positioned cleanly below the Name Neon Sign)
   const screenCanvas = document.createElement('canvas');
   screenCanvas.width = 1024;
   screenCanvas.height = 540;
@@ -787,20 +848,83 @@ export function buildVideoMuseumScene(
   screenTex.anisotropy = Math.min(maxAnisotropy, 8);
 
   const screenBorder = new THREE.Mesh(
-    track(new THREE.BoxGeometry(5.55, 3.05, 0.12)),
+    track(new THREE.BoxGeometry(5.3, 2.82, 0.12)),
     goldTrimMat
   );
-  screenBorder.position.set(0, 2.05, backWallZ + 0.26);
+  screenBorder.position.set(0, 1.88, backWallZ + 0.26);
   scene.add(screenBorder);
 
   const proposalScreenMesh = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(5.2, 2.75)),
+    track(new THREE.PlaneGeometry(4.96, 2.54)),
     track(new THREE.MeshBasicMaterial({ map: screenTex }))
   );
-  proposalScreenMesh.position.set(0, 2.05, backWallZ + 0.34);
+  proposalScreenMesh.position.set(0, 1.88, backWallZ + 0.34);
   proposalScreenMesh.userData.isProposalScreen = true;
   proposalScreenMesh.layers.enable(1);
   scene.add(proposalScreenMesh);
+
+  // Subtle mirrored Proposal Screen reflection under y=0
+  const mirrorProposalScreen = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(4.96, 2.54)),
+    track(
+      new THREE.MeshBasicMaterial({
+        map: screenTex,
+        color: '#dfd5d8',
+        side: THREE.DoubleSide,
+      })
+    )
+  );
+  mirrorProposalScreen.position.set(0, -1.88, backWallZ + 0.34);
+  mirrorProposalScreen.scale.y = -1;
+  reflectionGroup.add(mirrorProposalScreen);
+
+  // 1, 2, 5. Romantic Scene Upgrades (Flower Tunnel, Hanging Ornaments, Name Neon Sign)
+  const sharedRoseGeo = createSculptedRoseGeometry(track);
+  const heartGeo = track(createHeartGeometry());
+
+  const flowerTunnel = buildFlowerTunnel(scene, proposalZ, sharedRoseGeo, track);
+  const hangingOrnaments = buildHangingOrnaments(
+    scene,
+    startGalleryZ,
+    bayCount,
+    baySpacing,
+    proposalZ,
+    backWallZ,
+    wallHeight,
+    sharedRoseGeo,
+    heartGeo,
+    track
+  );
+  const nameNeonSign = buildNameNeonSign(scene, backWallZ, maxAnisotropy, goldTrimMat, track);
+  reflectionGroup.add(nameNeonSign.mirrorMesh);
+
+  // Instanced mirrored warm light reflections under y=0 (tunnel bulbs, frame spots & ceiling lights)
+  const allMirrorLightPts = [
+    ...mirrorCeilingLights,
+    ...flowerTunnel.fairyMirrorPositions,
+  ];
+  if (allMirrorLightPts.length > 0) {
+    const mirrorOrbGeo = track(new THREE.SphereGeometry(0.14, 7, 7));
+    const mirrorOrbMat = track(
+      new THREE.MeshBasicMaterial({ color: '#ffd9b8' })
+    );
+    const mirrorLightInst = new THREE.InstancedMesh(
+      mirrorOrbGeo,
+      mirrorOrbMat,
+      allMirrorLightPts.length
+    );
+    const md = new THREE.Object3D();
+    allMirrorLightPts.forEach((pt, idx) => {
+      md.position.set(pt.x, -pt.y, pt.z);
+      const isSmallFairy = idx >= mirrorCeilingLights.length;
+      md.scale.setScalar(isSmallFairy ? 0.35 : 1.0);
+      md.updateMatrix();
+      mirrorLightInst.setMatrixAt(idx, md.matrix);
+    });
+    mirrorLightInst.instanceMatrix.needsUpdate = true;
+    mirrorLightInst.computeBoundingSphere();
+    reflectionGroup.add(mirrorLightInst);
+  }
 
   // Golden Secret Door & Hidden Secret Room (East Wall, unlocked at 100% Love Meter)
   const secretRoomDepth = 6.6;
@@ -1159,8 +1283,7 @@ export function buildVideoMuseumScene(
     }
   };
 
-  // Capped Particle Pools: 65 Hearts + 28 Rose/Marigold Petals for Dance
-  const heartGeo = track(createHeartGeometry());
+  // Capped Particle Pools: 65 Hearts + 150 Instanced Rose Petals + 72 Yes Confetti
   const heartMatRed = track(
     new THREE.MeshStandardMaterial({
       color: '#d9385a',
@@ -1193,30 +1316,13 @@ export function buildVideoMuseumScene(
     });
   }
 
-  const petalGeo = track(new THREE.CircleGeometry(0.055, 6));
-  const petalRoseMat = track(
-    new THREE.MeshBasicMaterial({ color: '#e14b6a', side: THREE.DoubleSide })
+  const petalAndConfetti = createInstancedPetalAndConfettiSystem(
+    scene,
+    wallHeight,
+    track
   );
-  const petalMarigoldMat = track(
-    new THREE.MeshBasicMaterial({ color: '#fb923c', side: THREE.DoubleSide })
-  );
-  const petals: FloatingParticle[] = [];
-  for (let i = 0; i < 28; i++) {
-    const mesh = new THREE.Mesh(petalGeo, i % 2 === 0 ? petalRoseMat : petalMarigoldMat);
-    mesh.visible = false;
-    scene.add(mesh);
-    petals.push({
-      mesh,
-      vel: new THREE.Vector3(),
-      rotSpeed: new THREE.Vector3(),
-      life: 0,
-      maxLife: 4.0,
-      active: false,
-    });
-  }
 
   let emitTimer = 0;
-  let petalTimer = 0;
 
   const spawnHeart = (origin: THREE.Vector3) => {
     const slot = hearts.find((h) => !h.active);
@@ -1240,31 +1346,6 @@ export function buildVideoMuseumScene(
       (Math.random() - 0.5) * 1.4,
       (Math.random() - 0.5) * 2.2,
       (Math.random() - 0.5) * 1.1
-    );
-    slot.mesh.visible = true;
-  };
-
-  const spawnPetal = (origin: THREE.Vector3) => {
-    const slot = petals.find((p) => !p.active);
-    if (!slot) return;
-    slot.active = true;
-    slot.life = 0;
-    slot.maxLife = 3.2 + Math.random() * 1.4;
-    slot.mesh.position.set(
-      origin.x + (Math.random() - 0.5) * 2.4,
-      origin.y + 2.2 + Math.random() * 1.0,
-      origin.z + (Math.random() - 0.5) * 2.4
-    );
-    slot.mesh.scale.setScalar(0.8 + Math.random() * 0.6);
-    slot.vel.set(
-      (Math.random() - 0.5) * 0.45,
-      -(0.42 + Math.random() * 0.35),
-      (Math.random() - 0.5) * 0.45
-    );
-    slot.rotSpeed.set(
-      1.2 + Math.random() * 1.5,
-      1.6 + Math.random() * 2.0,
-      1.0 + Math.random() * 1.5
     );
     slot.mesh.visible = true;
   };
@@ -1296,11 +1377,15 @@ export function buildVideoMuseumScene(
       doorHalfWidth: 0.72,
     },
     decorGroup,
+    tunnelBounds: flowerTunnel.bounds,
     updateMuseumTitle: (title: string) => {
       const nextTex = track(createFacadeSignTexture(title || 'Our Museum'));
       signMat.map = nextTex;
       signMat.needsUpdate = true;
       signTex = nextTex;
+    },
+    updateCoupleNames: (yourName: string, partnerName: string) => {
+      nameNeonSign.setCoupleNames(yourName, partnerName);
     },
     updateProposalScreen: (opts) => {
       drawProposalScreenCanvas(screenCanvas, opts);
@@ -1333,11 +1418,20 @@ export function buildVideoMuseumScene(
         spawnHeart(origin);
       }
     },
-    updateParticles: (dt, elapsed, heartOrigin, petalOrigin) => {
+    burstConfetti: (origin, count = 68) => {
+      petalAndConfetti.burstConfetti(origin, count);
+    },
+    updateParticles: (dt, elapsed, heartOrigin, petalMode, couplePos, neonActive) => {
       // Star ceiling update (only active when lazy-loaded)
       if (starCeilingSystem) {
         starCeilingSystem.update(dt, elapsed, currentStarCeilings);
       }
+
+      // Hanging roses, paper hearts & star lanterns gentle sway
+      hangingOrnaments.update(elapsed);
+
+      // Warm pink Name Neon Sign flicker & glow
+      nameNeonSign.update(dt, elapsed, neonActive);
 
       // Golden Secret Door smooth swing + warm gold glow when unlocked
       const targetGoldenDoor = secretUnlocked ? -1.52 : 0;
@@ -1382,13 +1476,9 @@ export function buildVideoMuseumScene(
           spawnHeart(heartOrigin);
         }
       }
-      if (petalOrigin) {
-        petalTimer += dt;
-        if (petalTimer > 0.14) {
-          petalTimer = 0;
-          spawnPetal(petalOrigin);
-        }
-      }
+
+      // 150-cap Instanced Rose Petal Rain & Celebration Confetti
+      petalAndConfetti.update(dt, elapsed, petalMode, couplePos, flowerTunnel.bounds);
 
       for (const h of hearts) {
         if (!h.active) continue;
@@ -1405,22 +1495,6 @@ export function buildVideoMuseumScene(
         const fade = Math.max(0, 1 - h.life / h.maxLife);
         const s = 0.75 * Math.min(1, h.life * 4) * fade;
         h.mesh.scale.set(s, s, s);
-      }
-
-      for (const p of petals) {
-        if (!p.active) continue;
-        p.life += dt;
-        if (p.life >= p.maxLife || p.mesh.position.y <= 0.03) {
-          p.active = false;
-          p.mesh.visible = false;
-          continue;
-        }
-        p.mesh.position.x += (p.vel.x + Math.sin(elapsed * 2.5 + p.life) * 0.18) * dt;
-        p.mesh.position.y += p.vel.y * dt;
-        p.mesh.position.z += (p.vel.z + Math.cos(elapsed * 2.2 + p.life) * 0.18) * dt;
-        p.mesh.rotation.x += p.rotSpeed.x * dt;
-        p.mesh.rotation.y += p.rotSpeed.y * dt;
-        p.mesh.rotation.z += p.rotSpeed.z * dt;
       }
 
       // Gentle diya flame flicker & flower swing sway

@@ -109,13 +109,13 @@ interface YouTubeMusicPlayerProps {
   videoId: string;
   volume: number;
   muted: boolean;
-  proposalSoft: boolean;
+  volumeScale: number;
   language: LanguageCode;
   onPausedChange: (paused: boolean) => void;
 }
 
 export const YouTubeMusicPlayer = forwardRef<YouTubeMusicHandle, YouTubeMusicPlayerProps>(
-  ({ videoId, volume, muted, proposalSoft, language, onPausedChange }, ref) => {
+  ({ videoId, volume, muted, volumeScale, language, onPausedChange }, ref) => {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const playerRef = useRef<YTPlayerInstance | null>(null);
     const readyRef = useRef(false);
@@ -125,12 +125,12 @@ export const YouTubeMusicPlayer = forwardRef<YouTubeMusicHandle, YouTubeMusicPla
 
     const volumeRef = useRef(volume);
     const mutedRef = useRef(muted);
-    const softRef = useRef(proposalSoft);
+    const scaleRef = useRef(volumeScale);
     const onPausedChangeRef = useRef(onPausedChange);
 
     volumeRef.current = volume;
     mutedRef.current = muted;
-    softRef.current = proposalSoft;
+    scaleRef.current = volumeScale;
     onPausedChangeRef.current = onPausedChange;
 
     const [collapsed, setCollapsed] = useState(false);
@@ -142,7 +142,8 @@ export const YouTubeMusicPlayer = forwardRef<YouTubeMusicHandle, YouTubeMusicPla
 
     const computeEffectiveVolume = () => {
       const base = Math.max(0, Math.min(100, volumeRef.current));
-      return softRef.current ? Math.max(4, Math.round(base * 0.32)) : base;
+      if (base === 0) return 0;
+      return Math.max(3, Math.round(base * Math.max(0.05, Math.min(1, scaleRef.current))));
     };
 
     const syncPlayerAudio = (p: YTPlayerInstance) => {
@@ -284,12 +285,12 @@ export const YouTubeMusicPlayer = forwardRef<YouTubeMusicHandle, YouTubeMusicPla
       }
     }, [videoId]);
 
-    // Sync volume, mute, and proposal softness without restarting playback
+    // Sync volume, mute, and scene volumeScale without restarting or slowing playback
     useEffect(() => {
       const p = playerRef.current;
       if (!p || !readyRef.current) return;
       syncPlayerAudio(p);
-    }, [volume, muted, proposalSoft]);
+    }, [volume, muted, volumeScale]);
 
     // Resume automatically when viewer returns to tab if music was paused by backgrounding
     useEffect(() => {

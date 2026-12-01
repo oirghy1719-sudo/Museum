@@ -272,6 +272,15 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [stage]);
 
+  // Yes Slow Motion (~3.45s: 30% slow-mo low-angle orbit + confetti, then returns to kiss bar)
+  useEffect(() => {
+    if (stage !== 'yes_celebration') return;
+    const timer = window.setTimeout(() => {
+      setStage((curr) => (curr === 'yes_celebration' ? 'kiss_prompt' : curr));
+    }, 3450);
+    return () => clearTimeout(timer);
+  }, [stage]);
+
   // Client-side SPA route synchronization
   useEffect(() => {
     const onPopState = () => {
@@ -567,7 +576,8 @@ export default function App() {
 
   const handleProposalYes = () => {
     setAccepted(true);
-    museumAudio.playCelebrationChord();
+    museumAudio.playYesChime();
+    setStage('yes_celebration');
   };
 
   const handleProposalNo = () => {
@@ -767,6 +777,16 @@ export default function App() {
               noCount={noCount}
               accepted={accepted}
               secretUnlocked={secretUnlocked}
+              neonActive={
+                (stage === 'countdown' && countdownStep === 'curtain_open') ||
+                stage === 'ring_closeup' ||
+                stage === 'proposing' ||
+                stage === 'proposal_modal' ||
+                stage === 'yes_celebration' ||
+                stage === 'kiss_prompt' ||
+                stage === 'kissing' ||
+                stage === 'accepted'
+              }
               joystickVecRef={joystickVecRef}
               tourRequest={tourRequest}
               onSelectMemoryIndex={(idx) => {
@@ -1107,6 +1127,19 @@ export default function App() {
             </div>
           )}
 
+          {/* Stage 3.5: Slow Motion Celebration Banner on Yes */}
+          {stage === 'yes_celebration' && (
+            <div className="pointer-events-none fixed inset-x-0 top-16 sm:top-20 z-20 flex justify-center px-4">
+              <div className="rounded-full bg-[#161517]/88 border border-[#f47296]/50 text-[#fbf8f3] px-6 py-2.5 shadow-2xl flex items-center gap-2.5">
+                <Heart className="w-4 h-4 text-[#f47296] fill-[#f47296]" />
+                <span className="font-serif-display text-lg sm:text-xl font-semibold tracking-wide">
+                  {t.proposalAccepted}
+                </span>
+                <span className="text-xs text-[#e2d8cb]">· {yourName}</span>
+              </div>
+            </div>
+          )}
+
           {/* Stage 4: Kiss Prompt */}
           {stage === 'kiss_prompt' && (
             <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
@@ -1205,19 +1238,23 @@ export default function App() {
         </div>
       )}
 
-      {/* Persistent YouTube Mini-Player (never restarts across scene/view changes) */}
+      {/* Persistent YouTube Mini-Player (never restarts or slows playback speed across scenes) */}
       {isSupabaseConfigured && route === '/' && (
         <YouTubeMusicPlayer
           ref={ytPlayerRef}
           videoId={customization.youtubeVideoId || DEFAULT_YOUTUBE_VIDEO_ID}
           volume={customization.musicVolume}
           muted={muted}
-          proposalSoft={
-            stage === 'memory_flash' ||
-            stage === 'countdown' ||
-            stage === 'ring_closeup' ||
-            stage === 'proposing' ||
-            stage === 'proposal_modal'
+          volumeScale={
+            stage === 'yes_celebration'
+              ? 0.24
+              : stage === 'memory_flash' ||
+                  stage === 'countdown' ||
+                  stage === 'ring_closeup' ||
+                  stage === 'proposing' ||
+                  stage === 'proposal_modal'
+                ? 0.36
+                : 1.0
           }
           language={customization.language}
           onPausedChange={setMusicPaused}

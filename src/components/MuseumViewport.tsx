@@ -16,6 +16,7 @@ import {
 } from '../three/avatars';
 import { buildVideoMuseumScene, MuseumSceneHandles } from '../three/museumBuilder';
 import { createContactShadowTexture } from '../three/proceduralTextures';
+import type { PetalRainMode } from '../three/romanticUpgrades';
 import { MemoryRecord, MuseumCustomization } from '../types/museum';
 
 export interface TourTargetRequest {
@@ -33,6 +34,7 @@ interface MuseumViewportProps {
   noCount: number;
   accepted: boolean;
   secretUnlocked: boolean;
+  neonActive: boolean;
   joystickVecRef: React.MutableRefObject<{ x: number; y: number }>;
   tourRequest: TourTargetRequest | null;
   onSelectMemoryIndex: (index: number) => void;
@@ -49,7 +51,6 @@ interface MuseumViewportProps {
 }
 
 const _vecA = new THREE.Vector3();
-const _vecB = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
@@ -143,6 +144,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   noCount,
   accepted,
   secretUnlocked,
+  neonActive,
   joystickVecRef,
   tourRequest,
   onSelectMemoryIndex,
@@ -167,6 +169,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   const customRef = useRef<MuseumCustomization>(customization);
   const selectedDecorRef = useRef<string | null>(selectedDecorId);
   const secretUnlockedRef = useRef<boolean>(secretUnlocked);
+  const neonActiveRef = useRef<boolean>(neonActive);
   const visitedFrameSentRef = useRef<Set<string>>(new Set());
   const callbacksRef = useRef({
     onSelectMemoryIndex,
@@ -187,6 +190,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   customRef.current = customization;
   selectedDecorRef.current = selectedDecorId;
   secretUnlockedRef.current = secretUnlocked;
+  neonActiveRef.current = neonActive;
   callbacksRef.current = {
     onSelectMemoryIndex,
     onVisitFrame,
@@ -230,6 +234,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       orbitAngle: number;
       waltzTime: number;
     };
+    yesSlowMo: {
+      elapsed: number;
+      orbitAngle: number;
+    };
     autoCameraActive: boolean;
     prevStage: AvatarStage;
     proposalTriggered: boolean;
@@ -256,6 +264,13 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       noCount,
     });
   }, [yourName, t, noCount, accepted, memories]);
+
+  // Sync Name Neon Sign ("{YourName} + {PartnerName}")
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    rt.museum.updateCoupleNames(yourName, partnerName);
+  }, [yourName, partnerName]);
 
   // Sync Museum Title Sign
   useEffect(() => {
@@ -324,17 +339,23 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     }
   }, [introNonce, stage]);
 
-  // Smooth eased camera flights & heart burst on stage changes
+  // Smooth eased camera flights & heart/confetti burst on stage changes
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
-    if (stage === 'accepted' || stage === 'kissing') {
+    if (stage === 'yes_celebration' || stage === 'accepted' || stage === 'kissing') {
       const pPos = rt.museum.proposalPosition;
-      rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.8, pPos.z), 48);
+      rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.8, pPos.z), 50);
+      if (stage === 'yes_celebration') {
+        rt.museum.burstConfetti(new THREE.Vector3(pPos.x, 0.2, pPos.z), 70);
+      }
     }
     if (stage !== rt.prevStage) {
       rt.autoCameraActive = true;
-      if (stage === 'dance') {
+      if (stage === 'yes_celebration') {
+        rt.yesSlowMo = { elapsed: 0, orbitAngle: 0.28 };
+        rt.flight.active = false;
+      } else if (stage === 'dance') {
         rt.danceState = {
           reachedCenter: false,
           orbitAngle: 0,
@@ -581,6 +602,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     const currT = getTranslations(customRef.current.language);
     const currSender = customRef.current.yourName.trim() || 'Partner 1';
+    const currPartner = customRef.current.partnerName.trim() || 'Partner 2';
+    museum.updateCoupleNames(currSender, currPartner);
     museum.updateProposalScreen({
       question: currT.proposalQuestion,
       subtitle: '',
@@ -639,6 +662,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         reachedCenter: false,
         orbitAngle: 0,
         waltzTime: 0,
+      },
+      yesSlowMo: {
+        elapsed: 0,
+        orbitAngle: 0.28,
       },
       autoCameraActive: true,
       prevStage: stageRef.current,
@@ -811,6 +838,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     let frameId = 0;
     let disposed = false;
     let heartbeatTimer = 0.95;
+    let simElapsed = 0;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -835,9 +863,25 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const elapsed = clock.getElapsedTime();
+      const rawDt = Math.min(clock.getDelta(), 0.05);
       const currStage = stageRef.current;
+
+      // 6. SLOW MOTION ON YES: 30% speed for ~2.6s, then smoothly returns to 100% by 3.45s
+      let timeScale = 1.0;
+      if (currStage === 'yes_celebration') {
+        rt.yesSlowMo.elapsed += rawDt;
+        const eYes = rt.yesSlowMo.elapsed;
+        if (eYes < 2.6) {
+          timeScale = 0.3;
+        } else {
+          const ramp = THREE.MathUtils.clamp((eYes - 2.6) / 0.85, 0, 1);
+          timeScale = THREE.MathUtils.lerp(0.3, 1.0, easeInOutCubic(ramp));
+        }
+      }
+
+      const dt = rawDt * timeScale;
+      simElapsed += dt;
+      const elapsed = simElapsed;
       const b = museum.walkableBounds;
 
       // 1. CINEMATIC INTRO (~4.7s door swing + smooth glide inside)
@@ -1069,16 +1113,49 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         rt.danceState.reachedCenter
       );
 
-      // 3. FLOATING HEARTS + PETALS + AMBIENT FLICKER/SWING
+      // 3. FLOATING HEARTS + 150-CAP ROSE PETAL RAIN + YES CONFETTI + HANGING SWAY + NEON SIGN
+      const tb = museum.tunnelBounds;
+      const inTunnel =
+        coupleRig.position.z >= tb.minZ - 0.6 &&
+        coupleRig.position.z <= tb.maxZ + 0.6 &&
+        Math.abs(coupleRig.position.x) <= tb.halfWidth;
+
+      let petalMode: PetalRainMode = 'none';
+      if (currStage === 'countdown') {
+        petalMode = 'countdown';
+      } else if (
+        currStage === 'ring_closeup' ||
+        currStage === 'proposing' ||
+        currStage === 'proposal_modal'
+      ) {
+        petalMode = 'proposal';
+      } else if (
+        currStage === 'yes_celebration' ||
+        currStage === 'accepted' ||
+        currStage === 'kiss_prompt' ||
+        currStage === 'kissing' ||
+        (currStage === 'dance' && rt.danceState.reachedCenter)
+      ) {
+        petalMode = 'light';
+      } else if (currStage === 'tour' && inTunnel) {
+        petalMode = 'tunnel';
+      }
+
       const heartOrigin =
-        currStage === 'kissing' || (currStage === 'dance' && rt.danceState.reachedCenter)
+        currStage === 'yes_celebration' ||
+        currStage === 'kissing' ||
+        (currStage === 'dance' && rt.danceState.reachedCenter)
           ? _vecA.set(coupleRig.position.x, 0.35, coupleRig.position.z)
           : null;
-      const petalOrigin =
-        currStage === 'dance' && rt.danceState.reachedCenter
-          ? _vecB.set(coupleRig.position.x, 0.2, coupleRig.position.z)
-          : null;
-      museum.updateParticles(dt, elapsed, heartOrigin, petalOrigin);
+
+      museum.updateParticles(
+        dt,
+        elapsed,
+        heartOrigin,
+        petalMode,
+        coupleRig.position,
+        neonActiveRef.current
+      );
 
       // 4. CAMERA DAMPING & WALL-CLAMPED FOLLOW
       if (currStage !== 'intro') {
@@ -1133,6 +1210,19 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           ) {
             _camGoalPos.set(-0.22, 1.72, pZ + 3.9);
             _camGoalTarget.set(0, 1.45, pZ - 1.6);
+          } else if (currStage === 'yes_celebration') {
+            // Low-angle slow-motion orbit + cinematic push-in on Yes
+            rt.yesSlowMo.orbitAngle += dt * 0.64;
+            const pushT = THREE.MathUtils.clamp(rt.yesSlowMo.elapsed / 3.25, 0, 1);
+            const pushEase = easeInOutCubic(pushT);
+            const radius = THREE.MathUtils.lerp(3.55, 2.3, pushEase);
+            const lowY = THREE.MathUtils.lerp(1.18, 0.92, pushEase);
+            _camGoalPos.set(
+              coupleRig.position.x + Math.sin(rt.yesSlowMo.orbitAngle) * radius,
+              lowY,
+              coupleRig.position.z + Math.cos(rt.yesSlowMo.orbitAngle) * radius
+            );
+            _camGoalTarget.set(coupleRig.position.x, 1.28, coupleRig.position.z);
           } else if (currStage === 'accepted' || currStage === 'kiss_prompt') {
             _camGoalPos.set(0, 1.65, pZ + 3.4);
             _camGoalTarget.set(0, 1.42, pZ - 1.2);
@@ -1147,7 +1237,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             _camGoalTarget.set(coupleRig.position.x, 1.25, coupleRig.position.z);
           }
 
-          // Keep camera comfortably inside the hall & secret room walls
+          // Keep camera comfortably inside the hall, Flower Tunnel & secret room walls
           if (currStage !== 'entrance') {
             const camClamped = clampInsideMuseumXZ(
               coupleRig.position.x,
@@ -1159,6 +1249,19 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             );
             _camGoalPos.x = camClamped.x;
             _camGoalPos.z = camClamped.z;
+
+            if (
+              _camGoalPos.z >= tb.minZ - 0.15 &&
+              _camGoalPos.z <= tb.maxZ + 0.15 &&
+              Math.abs(coupleRig.position.x) <= tb.halfWidth
+            ) {
+              _camGoalPos.x = THREE.MathUtils.clamp(
+                _camGoalPos.x,
+                -(tb.halfWidth - 0.36),
+                tb.halfWidth - 0.36
+              );
+              _camGoalPos.y = THREE.MathUtils.clamp(_camGoalPos.y, 0.45, tb.peakY - 0.48);
+            }
           }
 
           const rate = currStage === 'tour' ? 5.2 : 3.2;
@@ -1177,6 +1280,23 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       }
 
       controls.update();
+
+      // Ensure user orbit dragging also keeps camera strictly inside the Flower Tunnel while inside it
+      if (
+        currStage !== 'intro' &&
+        currStage !== 'entrance' &&
+        camera.position.z >= tb.minZ - 0.1 &&
+        camera.position.z <= tb.maxZ + 0.1 &&
+        Math.abs(coupleRig.position.x) <= tb.halfWidth
+      ) {
+        camera.position.x = THREE.MathUtils.clamp(
+          camera.position.x,
+          -(tb.halfWidth - 0.34),
+          tb.halfWidth - 0.34
+        );
+        camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.42, tb.peakY - 0.44);
+      }
+
       if (composer && useBloom) {
         composer.render();
       } else {

@@ -165,6 +165,18 @@ class MuseumAudioEngine {
     );
   }
 
+  public playYesChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    // Soft crystalline ascending chime (celesta-like overtones)
+    const notes = [587.33, 739.99, 880.0, 1174.66, 1479.98];
+    notes.forEach((f, i) => {
+      this.playTone(f, now + i * 0.095, 1.65, 0.075, 'sine');
+      this.playTone(f * 2, now + i * 0.095 + 0.015, 0.85, 0.022, 'triangle');
+    });
+  }
+
   public playKissSparkle(): void {
     const ctx = this.ensureContext();
     if (!ctx || this.muted) return;
