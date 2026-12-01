@@ -17,11 +17,30 @@ export function createMuseumFloorTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#e7e2d8';
+  // Pale warm marble base (bright, clean, no film grain or noise)
+  ctx.fillStyle = '#f3efe8';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle architectural gallery tile seams
-  ctx.strokeStyle = 'rgba(130, 120, 105, 0.14)';
+  // Subtle soft marble veining
+  ctx.strokeStyle = 'rgba(182, 168, 148, 0.14)';
+  ctx.lineWidth = 2;
+  for (let v = 0; v < 5; v++) {
+    ctx.beginPath();
+    const startY = 40 + v * 96;
+    ctx.moveTo(0, startY);
+    ctx.bezierCurveTo(
+      150,
+      startY + (v % 2 === 0 ? 22 : -22),
+      340,
+      startY + (v % 2 === 0 ? -18 : 18),
+      512,
+      startY + 8
+    );
+    ctx.stroke();
+  }
+
+  // Clean large marble slab seams
+  ctx.strokeStyle = 'rgba(170, 156, 136, 0.18)';
   ctx.lineWidth = 1.5;
   for (let i = 0; i <= 512; i += 128) {
     ctx.beginPath();
@@ -38,7 +57,7 @@ export function createMuseumFloorTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(9, 18);
+  tex.repeat.set(8, 16);
   return tex;
 }
 
@@ -48,9 +67,9 @@ export function createFacadeSignTexture(text: string): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#f7f3eb';
+  ctx.fillStyle = '#fbf8f2';
   ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = '#c8beac';
+  ctx.strokeStyle = '#ceb27a';
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, 504, 120);
 
@@ -75,13 +94,13 @@ export function createPlacardTexture(
   canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#f8f5ef';
+  ctx.fillStyle = '#fcfaf6';
   ctx.fillRect(0, 0, 512, 192);
-  ctx.strokeStyle = '#d8cfc0';
+  ctx.strokeStyle = '#d9c8a9';
   ctx.lineWidth = 3;
   ctx.strokeRect(3, 3, 506, 186);
 
-  ctx.fillStyle = '#8b7f71';
+  ctx.fillStyle = '#8b7b68';
   ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(
@@ -110,12 +129,12 @@ export function createFallbackMemoryTexture(
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 512, 384);
-  grad.addColorStop(0, '#f4efe6');
-  grad.addColorStop(1, '#e4dccd');
+  grad.addColorStop(0, '#faf6ef');
+  grad.addColorStop(1, '#f0e6dc');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 384);
 
-  ctx.strokeStyle = '#c8bdab';
+  ctx.strokeStyle = '#d4be96';
   ctx.lineWidth = 4;
   ctx.strokeRect(18, 18, 476, 348);
 
@@ -124,7 +143,7 @@ export function createFallbackMemoryTexture(
   ctx.textAlign = 'center';
   ctx.fillText(title.slice(0, 26), 256, 178);
 
-  ctx.fillStyle = '#756b5f';
+  ctx.fillStyle = '#7a6f64';
   ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
   ctx.fillText(dateStr, 256, 224);
 
@@ -139,11 +158,29 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(20, 18, 17, 0.45)');
-  grad.addColorStop(0.6, 'rgba(20, 18, 17, 0.16)');
-  grad.addColorStop(1, 'rgba(20, 18, 17, 0)');
+  grad.addColorStop(0, 'rgba(30, 24, 20, 0.36)');
+  grad.addColorStop(0.6, 'rgba(30, 24, 20, 0.12)');
+  grad.addColorStop(1, 'rgba(30, 24, 20, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createFrameWallShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(128, 134, 48, 128, 128, 126);
+  grad.addColorStop(0, 'rgba(35, 28, 22, 0.24)');
+  grad.addColorStop(0.65, 'rgba(35, 28, 22, 0.09)');
+  grad.addColorStop(1, 'rgba(35, 28, 22, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -199,7 +236,6 @@ function drawKawaiiCat(ctx: CanvasRenderingContext2D, cx: number, cy: number, ce
   drawMiniHeart(ctx, -85, 22, 16, '#f6c1ce');
   drawMiniHeart(ctx, 88, 26, 16, '#f6c1ce');
 
-  // Ears
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#332928';
   ctx.lineWidth = 4;
@@ -234,21 +270,18 @@ function drawKawaiiCat(ctx: CanvasRenderingContext2D, cx: number, cy: number, ce
   ctx.closePath();
   ctx.fill();
 
-  // Head
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.ellipse(0, -10, 56, 46, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Blush
   ctx.fillStyle = 'rgba(244, 152, 174, 0.55)';
   ctx.beginPath();
   ctx.ellipse(-30, -2, 10, 6, 0, 0, Math.PI * 2);
   ctx.ellipse(30, -2, 10, 6, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Eyes
   ctx.strokeStyle = '#2d2524';
   ctx.fillStyle = '#2d2524';
   if (celebrating) {
@@ -271,7 +304,6 @@ function drawKawaiiCat(ctx: CanvasRenderingContext2D, cx: number, cy: number, ce
     ctx.fill();
   }
 
-  // Mouth
   ctx.strokeStyle = '#332928';
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -280,7 +312,6 @@ function drawKawaiiCat(ctx: CanvasRenderingContext2D, cx: number, cy: number, ce
   ctx.quadraticCurveTo(3, 4, 7, -2);
   ctx.stroke();
 
-  // Held crimson heart
   drawMiniHeart(ctx, 0, 28, 34, '#e04f70');
 
   ctx.restore();
@@ -294,10 +325,10 @@ export function drawProposalScreenCanvas(
   const w = canvas.width;
   const h = canvas.height;
 
-  ctx.fillStyle = '#f6f2eb';
+  ctx.fillStyle = '#f8f4ec';
   ctx.fillRect(0, 0, w, h);
 
-  ctx.strokeStyle = '#dcd4c5';
+  ctx.strokeStyle = '#d9c8a9';
   ctx.lineWidth = 8;
   ctx.strokeRect(10, 10, w - 20, h - 20);
 

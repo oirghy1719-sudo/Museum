@@ -248,7 +248,7 @@ export function updateCoupleAnimation(
   walkSpeed: number,
   stage: AvatarStage
 ): void {
-  const rate = Math.min(dt * 8, 1);
+  const rate = 1 - Math.exp(-8 * dt);
   const idleBreath = Math.sin(elapsed * 2.1) * 0.012;
 
   if (stage === 'proposing' || stage === 'proposal_modal') {
@@ -346,7 +346,7 @@ export function updateCoupleAnimation(
 
   const cycle = elapsed * 7.4;
   [theo, luna].forEach((av, idx) => {
-    av.walkBlend = THREE.MathUtils.damp(av.walkBlend, walkSpeed, 8, dt);
+    av.walkBlend = THREE.MathUtils.damp(av.walkBlend, walkSpeed, 6.5, dt);
     const b = av.walkBlend;
     const phase = cycle + idx * 0.12;
     const legSwing = Math.sin(phase) * 0.45 * b;

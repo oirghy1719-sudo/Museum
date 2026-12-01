@@ -144,7 +144,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     });
   }, [senderLabel, noCount, accepted, memories]);
 
-  // Smooth camera flights & heart burst on stage changes
+  // Smooth eased camera flights & heart burst on stage changes
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
@@ -159,7 +159,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         rt.flight = {
           active: true,
           elapsed: 0,
-          duration: 1.4,
+          duration: 1.45,
           fromPos: rt.camera.position.clone(),
           toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
           fromTarget: rt.controls.target.clone(),
@@ -183,7 +183,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     }
   }, [stage]);
 
-  // Walk to Exhibit / Proposal / Reset requests
+  // Smooth auto-tour & Propose flights
   useEffect(() => {
     if (!tourRequest) return;
     const rt = runtimeRef.current;
@@ -200,11 +200,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         rt.flight = {
           active: true,
           elapsed: 0,
-          duration: 1.1,
+          duration: 1.15,
           fromPos: rt.camera.position.clone(),
           toPos: new THREE.Vector3(stop.walkPos.x + 0.35, 2.05, stop.walkPos.z + 3.2),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(stop.walkPos.x, 1.55, stop.walkPos.z - 1.6),
+          toTarget: new THREE.Vector3(stop.walkPos.x, 1.55, stop.walkPos.z - 1.8),
         };
       }
     } else if (tourRequest.type === 'proposal') {
@@ -215,7 +215,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       rt.flight = {
         active: true,
         elapsed: 0,
-        duration: 1.4,
+        duration: 1.45,
         fromPos: rt.camera.position.clone(),
         toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
         fromTarget: rt.controls.target.clone(),
@@ -240,6 +240,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareGl();
+    const isLowEndPhone =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.hardwareConcurrency === 'number' &&
+      navigator.hardwareConcurrency <= 2;
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
@@ -255,8 +260,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.88;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.toneMappingExposure = 0.84;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -271,6 +276,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.28;
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(
@@ -291,8 +297,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.065;
-    controls.rotateSpeed = 0.72;
+    controls.dampingFactor = 0.06;
+    controls.rotateSpeed = 0.68;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.minPolarAngle = 0.2;
     controls.minDistance = 2.0;
@@ -303,9 +309,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       controls.target.copy(savedCouplePos.current).add(new THREE.Vector3(0, 1.4, -1.2));
     }
 
+    // Subtle single-pass Bloom (strength 0.15, threshold 0.90) disabled on software/very low-end devices
+    const useBloom = !isSoftwareGl && !isLowEndPhone;
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
-    if (!isSoftwareGl) {
+    if (useBloom) {
       composer = new EffectComposer(renderer);
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
@@ -406,7 +414,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Raycasting on frames & proposal screen
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
     const pointerNdc = new THREE.Vector2();
@@ -491,7 +498,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(clock.getDelta(), 0.08);
+      const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
       const currStage = stageRef.current;
 
@@ -525,14 +532,17 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         }
         if (len > 0.05) {
           rt.autoCameraActive = true;
+          rt.flight.active = false;
         }
 
+        // Smooth acceleration vs deceleration damping
         const speed = 3.5;
-        vel.x = THREE.MathUtils.damp(vel.x, inX * speed, 9, dt);
-        vel.y = THREE.MathUtils.damp(vel.y, inZ * speed, 9, dt);
+        const accelLambda = len > 0.05 ? 7.5 : 10.5;
+        vel.x = THREE.MathUtils.damp(vel.x, inX * speed, accelLambda, dt);
+        vel.y = THREE.MathUtils.damp(vel.y, inZ * speed, accelLambda, dt);
 
         const mag = vel.length();
-        if (mag > 0.04) {
+        if (mag > 0.03) {
           const b = museum.walkableBounds;
           coupleRig.position.x = THREE.MathUtils.clamp(
             coupleRig.position.x + vel.x * dt,
@@ -549,7 +559,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           let diff = targetYaw - coupleRig.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          coupleRig.rotation.y += diff * Math.min(dt * 10, 1);
+          coupleRig.rotation.y += diff * (1 - Math.exp(-9.5 * dt));
 
           walkSpeed = THREE.MathUtils.clamp(mag / speed, 0, 1);
           savedCouplePos.current.copy(coupleRig.position);
@@ -572,7 +582,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         let diff = 0 - coupleRig.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        coupleRig.rotation.y += diff * Math.min(dt * 7, 1);
+        coupleRig.rotation.y += diff * (1 - Math.exp(-7 * dt));
       }
 
       updateCoupleAnimation(theo, luna, dt, elapsed, walkSpeed, currStage);
@@ -603,10 +613,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             2.18,
             coupleRig.position.z + cosY * 3.85
           );
+          // Slight look-ahead in walking direction
           _camGoalTarget.set(
-            coupleRig.position.x - sinY * (1.35 + walkSpeed * 0.55),
+            coupleRig.position.x - sinY * (1.45 + walkSpeed * 0.75),
             1.42,
-            coupleRig.position.z - cosY * (1.35 + walkSpeed * 0.55)
+            coupleRig.position.z - cosY * (1.45 + walkSpeed * 0.75)
           );
         } else if (currStage === 'proposing' || currStage === 'proposal_modal') {
           _camGoalPos.set(-0.22, 1.72, pZ + 3.9);
@@ -636,13 +647,12 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       }
 
       controls.update();
-      if (composer && !isSoftwareGl) {
+      if (composer && useBloom) {
         composer.render();
       } else {
         renderer.render(scene, camera);
       }
 
-      // Projected floating nametag ("· Theo") and speech bubble ("please say yes 🥺")
       if (tagRef.current) {
         if (currStage === 'entrance' || currStage === 'proposal_modal') {
           tagRef.current.style.opacity = '0';
