@@ -7,52 +7,40 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {
-  applyAvatarAppearance,
   ArticulatedAvatar,
-  createAvatar,
+  AvatarStage,
+  createCoupleAvatar,
   updateCoupleAnimation,
 } from '../three/avatars';
-import {
-  buildMuseumScene,
-  MuseumSceneHandles,
-  RoomRegionInfo,
-} from '../three/museumBuilder';
+import { buildVideoMuseumScene, MuseumSceneHandles } from '../three/museumBuilder';
 import { createContactShadowTexture } from '../three/proceduralTextures';
-import { ExperienceStage, MemoryExhibit, MuseumConfig } from '../types/museum';
+import { MemoryRecord, MuseumSettings } from '../types/museum';
 
 export interface TourTargetRequest {
-  type: 'teleport' | 'proposal' | 'reset';
-  roomId?: string;
+  type: 'exhibit' | 'proposal' | 'reset';
+  index?: number;
   nonce: number;
 }
 
 interface MuseumViewportProps {
-  config: MuseumConfig;
-  stage: ExperienceStage;
+  settings: MuseumSettings;
+  memories: MemoryRecord[];
+  senderLabel: string;
+  stage: AvatarStage;
   noCount: number;
   accepted: boolean;
-  decorateMode: boolean;
   joystickVecRef: React.MutableRefObject<{ x: number; y: number }>;
   tourRequest: TourTargetRequest | null;
-  onLoadProgress: (pct: number) => void;
-  onRoomsReady: (rooms: RoomRegionInfo[]) => void;
-  onRoomChange: (roomId: string) => void;
-  onSelectMemory: (memory: MemoryExhibit, flatList: MemoryExhibit[]) => void;
-  onOpenLoveLetter: () => void;
-  onOpenMemoryJar: () => void;
+  onSelectMemoryIndex: (index: number) => void;
   onReachProposalZone: () => void;
   onOpenProposalModal: () => void;
-  onMoveDecorItem: (id: string, x: number, z: number) => void;
   onWebglError?: (msg: string) => void;
 }
 
 const _vecA = new THREE.Vector3();
-const _vecB = new THREE.Vector3();
 const _projVec = new THREE.Vector3();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
-const _floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const _planeHit = new THREE.Vector3();
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -74,61 +62,41 @@ function detectSoftwareGl(): boolean {
 }
 
 export const MuseumViewport: React.FC<MuseumViewportProps> = ({
-  config,
+  settings,
+  memories,
+  senderLabel,
   stage,
   noCount,
   accepted,
-  decorateMode,
   joystickVecRef,
   tourRequest,
-  onLoadProgress,
-  onRoomsReady,
-  onRoomChange,
-  onSelectMemory,
-  onOpenLoveLetter,
-  onOpenMemoryJar,
+  onSelectMemoryIndex,
   onReachProposalZone,
   onOpenProposalModal,
-  onMoveDecorItem,
   onWebglError,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const tagRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
 
-  const stageRef = useRef<ExperienceStage>(stage);
-  const configRef = useRef<MuseumConfig>(config);
-  const decorateRef = useRef<boolean>(decorateMode);
+  const stageRef = useRef<AvatarStage>(stage);
+  const memoriesRef = useRef<MemoryRecord[]>(memories);
   const callbacksRef = useRef({
-    onLoadProgress,
-    onRoomsReady,
-    onRoomChange,
-    onSelectMemory,
-    onOpenLoveLetter,
-    onOpenMemoryJar,
+    onSelectMemoryIndex,
     onReachProposalZone,
     onOpenProposalModal,
-    onMoveDecorItem,
     onWebglError,
   });
 
   stageRef.current = stage;
-  configRef.current = config;
-  decorateRef.current = decorateMode;
+  memoriesRef.current = memories;
   callbacksRef.current = {
-    onLoadProgress,
-    onRoomsReady,
-    onRoomChange,
-    onSelectMemory,
-    onOpenLoveLetter,
-    onOpenMemoryJar,
+    onSelectMemoryIndex,
     onReachProposalZone,
     onOpenProposalModal,
-    onMoveDecorItem,
     onWebglError,
   };
 
-  // Preserve couple transform across architectural rebuilds
   const savedCouplePos = useRef(new THREE.Vector3(0, 0, 8.6));
   const savedCoupleYaw = useRef(0);
 
@@ -149,47 +117,40 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       toTarget: THREE.Vector3;
     };
     autoCameraActive: boolean;
-    prevStage: ExperienceStage;
+    prevStage: AvatarStage;
     proposalTriggered: boolean;
-    currentRoomId: string;
     kissOrbitAngle: number;
   } | null>(null);
 
-  // Sync live Day/Night and Weather without rebuilding geometry
+  // Sync Proposal Wall Screen canvas
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
-    rt.museum.setDayNightMode(config.timeOfDay);
-    rt.museum.setWeatherEffect(config.weatherEffect);
-    applyAvatarAppearance(rt.theo, config.senderStyle);
-    applyAvatarAppearance(rt.luna, config.recipientStyle);
-  }, [config.timeOfDay, config.weatherEffect, config.senderStyle, config.recipientStyle]);
-
-  // Sync Proposal Wall Canvas
-  useEffect(() => {
-    const rt = runtimeRef.current;
-    if (!rt) return;
-    const subtitle =
-      noCount > 0 ? config.noPrompts[(noCount - 1) % config.noPrompts.length] : '';
+    const prompts = [
+      'are you sure? 👀',
+      'think again ❤️',
+      'pretty please 🥺',
+      'you know you want to 🥹',
+    ];
     rt.museum.updateProposalScreen({
-      question: config.proposalQuestion,
-      subtitle,
-      yesLabel: config.yesLabel,
-      noLabel: config.noLabel,
+      question: 'Will you marry me? 🥺❤️',
+      subtitle: noCount > 0 ? prompts[(noCount - 1) % prompts.length] : '',
+      yesLabel: 'Yes',
+      noLabel: 'No',
       accepted,
-      acceptedMessage: config.acceptedMessage,
-      senderName: config.senderName,
+      acceptedMessage: 'forever starts now ❤️',
+      senderName: senderLabel,
       noCount,
     });
-  }, [config, noCount, accepted]);
+  }, [senderLabel, noCount, accepted, memories]);
 
-  // Trigger eased camera flight & heart burst on stage transitions
+  // Smooth camera flights & heart burst on stage changes
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
     if (stage === 'accepted' || stage === 'kissing') {
       const pPos = rt.museum.proposalPosition;
-      rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.8, pPos.z), 52);
+      rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.8, pPos.z), 48);
     }
     if (stage !== rt.prevStage) {
       rt.autoCameraActive = true;
@@ -198,7 +159,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         rt.flight = {
           active: true,
           elapsed: 0,
-          duration: 1.45,
+          duration: 1.4,
           fromPos: rt.camera.position.clone(),
           toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
           fromTarget: rt.controls.target.clone(),
@@ -222,39 +183,28 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     }
   }, [stage]);
 
-  // Handle Room Teleport / Proposal / Reset requests
+  // Walk to Exhibit / Proposal / Reset requests
   useEffect(() => {
     if (!tourRequest) return;
     const rt = runtimeRef.current;
     if (!rt) return;
     rt.autoCameraActive = true;
 
-    if (tourRequest.type === 'teleport' && tourRequest.roomId) {
-      const room = rt.museum.rooms.find((r) => r.id === tourRequest.roomId);
-      if (room) {
-        rt.museum.ensureRoomPhotosLoaded(room.id);
-        rt.coupleRig.position.copy(room.teleportPos);
-        rt.coupleRig.rotation.y = room.teleportYaw;
-        savedCouplePos.current.copy(room.teleportPos);
-        savedCoupleYaw.current = room.teleportYaw;
-        const sinY = Math.sin(room.teleportYaw);
-        const cosY = Math.cos(room.teleportYaw);
+    if (tourRequest.type === 'exhibit' && typeof tourRequest.index === 'number') {
+      const stop = rt.museum.exhibitStops[tourRequest.index];
+      if (stop) {
+        rt.coupleRig.position.copy(stop.walkPos);
+        rt.coupleRig.rotation.y = stop.walkYaw;
+        savedCouplePos.current.copy(stop.walkPos);
+        savedCoupleYaw.current = stop.walkYaw;
         rt.flight = {
           active: true,
           elapsed: 0,
-          duration: 1.15,
+          duration: 1.1,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(
-            room.teleportPos.x + sinY * 3.8,
-            2.15,
-            room.teleportPos.z + cosY * 3.8
-          ),
+          toPos: new THREE.Vector3(stop.walkPos.x + 0.35, 2.05, stop.walkPos.z + 3.2),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(
-            room.teleportPos.x - sinY * 1.4,
-            1.45,
-            room.teleportPos.z - cosY * 1.4
-          ),
+          toTarget: new THREE.Vector3(stop.walkPos.x, 1.55, stop.walkPos.z - 1.6),
         };
       }
     } else if (tourRequest.type === 'proposal') {
@@ -265,7 +215,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       rt.flight = {
         active: true,
         elapsed: 0,
-        duration: 1.45,
+        duration: 1.4,
         fromPos: rt.camera.position.clone(),
         toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
         fromTarget: rt.controls.target.clone(),
@@ -274,25 +224,16 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     } else if (tourRequest.type === 'reset') {
       rt.coupleRig.position.set(0, 0, 8.6);
       rt.coupleRig.rotation.y = 0;
+      savedCouplePos.current.set(0, 0, 8.6);
+      savedCoupleYaw.current = 0;
       rt.proposalTriggered = false;
       rt.flight.active = false;
     }
   }, [tourRequest]);
 
-  // Structural dependency key so WebGL rebuilds cleanly only when albums/decor/language change
-  const structureKey = JSON.stringify({
-    lang: config.language,
-    title: config.museumTitle,
-    anniv: config.anniversaryDate,
-    albums: config.albums.map((a) => ({
-      id: a.id,
-      title: a.title,
-      theme: a.theme,
-      songId: a.songId,
-      photos: a.photos,
-    })),
-    decor: config.decorItems,
-  });
+  const memoriesKey = JSON.stringify(
+    memories.map((m) => ({ id: m.id, title: m.title, date: m.date, image_path: m.image_path }))
+  );
 
   useEffect(() => {
     const container = mountRef.current;
@@ -314,8 +255,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75));
+    renderer.toneMappingExposure = 0.88;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -336,14 +277,14 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       48,
       container.clientWidth / Math.max(container.clientHeight, 1),
       0.1,
-      95
+      85
     );
     if (stageRef.current === 'entrance') {
       camera.position.set(0, 2.05, 19.6);
     } else {
       camera.position.set(
-        savedCouplePos.current.x + 0.5,
-        2.2,
+        savedCouplePos.current.x + 0.45,
+        2.15,
         savedCouplePos.current.z + 3.8
       );
     }
@@ -355,14 +296,13 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.minPolarAngle = 0.2;
     controls.minDistance = 2.0;
-    controls.maxDistance = 15.0;
+    controls.maxDistance = 14.0;
     if (stageRef.current === 'entrance') {
-      controls.target.set(0, 1.85, 12.2);
+      controls.target.set(0, 1.85, 11.4);
     } else {
       controls.target.copy(savedCouplePos.current).add(new THREE.Vector3(0, 1.4, -1.2));
     }
 
-    // Subtle lightweight single-pass Bloom on GPU only (strength 0.15, threshold 0.90)
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     if (!isSoftwareGl) {
@@ -379,18 +319,28 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     }
 
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-    const museum = buildMuseumScene(
+    const museum = buildVideoMuseumScene(
       scene,
-      configRef.current,
+      memoriesRef.current,
+      settings.couple_names || 'Our Museum',
       maxAnisotropy,
-      isSoftwareGl,
-      (pct) => callbacksRef.current.onLoadProgress(pct)
+      isSoftwareGl
     );
-    callbacksRef.current.onRoomsReady(museum.rooms);
+
+    museum.updateProposalScreen({
+      question: 'Will you marry me? 🥺❤️',
+      subtitle: '',
+      yesLabel: 'Yes',
+      noLabel: 'No',
+      accepted: false,
+      acceptedMessage: 'forever starts now ❤️',
+      senderName: senderLabel,
+      noCount: 0,
+    });
 
     const shadowTex = createContactShadowTexture();
-    const theo = createAvatar(configRef.current.senderStyle, false, shadowTex);
-    const luna = createAvatar(configRef.current.recipientStyle, true, shadowTex);
+    const theo = createCoupleAvatar(false, shadowTex);
+    const luna = createCoupleAvatar(true, shadowTex);
 
     const coupleRig = new THREE.Group();
     coupleRig.position.copy(savedCouplePos.current);
@@ -418,7 +368,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       autoCameraActive: true,
       prevStage: stageRef.current,
       proposalTriggered: false,
-      currentRoomId: 'hallway',
       kissOrbitAngle: 0,
     };
     runtimeRef.current = rt;
@@ -457,11 +406,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
 
-    // Raycasting & Decor Floor Dragging
+    // Raycasting on frames & proposal screen
     const raycaster = new THREE.Raycaster();
+    raycaster.layers.set(1);
     const pointerNdc = new THREE.Vector2();
-    let pointerDownPos = { x: 0, y: 0 };
-    let draggingDecorId: string | null = null;
+    let downPos = { x: 0, y: 0 };
 
     const updateNdc = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -470,58 +419,20 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
-      if (decorateRef.current) {
-        updateNdc(e);
-        raycaster.layers.set(1);
-        raycaster.setFromCamera(pointerNdc, camera);
-        const hits = raycaster.intersectObjects(scene.children, true);
-        const decorHit = hits.find((h) => h.object.userData.decorId);
-        if (decorHit) {
-          draggingDecorId = String(decorHit.object.userData.decorId);
-          controls.enabled = false;
-        }
-      }
+      downPos = { x: e.clientX, y: e.clientY };
     };
 
     const onPointerMove = (e: PointerEvent) => {
       updateNdc(e);
-      if (draggingDecorId && decorateRef.current) {
-        raycaster.layers.set(0);
-        raycaster.setFromCamera(pointerNdc, camera);
-        if (raycaster.ray.intersectPlane(_floorPlane, _planeHit)) {
-          museum.syncDecorItemTransform(draggingDecorId, _planeHit.x, _planeHit.z, 0);
-        }
-        renderer.domElement.style.cursor = 'grabbing';
-        return;
-      }
-
-      raycaster.layers.set(1);
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(scene.children, true);
       renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'grab';
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (draggingDecorId) {
-        const grp = museum.decorGroups.get(draggingDecorId);
-        if (grp) {
-          callbacksRef.current.onMoveDecorItem(
-            draggingDecorId,
-            Number(grp.position.x.toFixed(2)),
-            Number(grp.position.z.toFixed(2))
-          );
-        }
-        draggingDecorId = null;
-        controls.enabled = true;
-        return;
-      }
-
-      const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       if (dist > 6) return;
-
       updateNdc(e);
-      raycaster.layers.set(1);
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(scene.children, true);
       if (hits.length > 0) {
@@ -530,18 +441,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           callbacksRef.current.onOpenProposalModal();
           return;
         }
-        if (obj.userData.isLoveLetterDesk) {
-          callbacksRef.current.onOpenLoveLetter();
-          return;
-        }
-        if (obj.userData.isMemoryJar) {
-          callbacksRef.current.onOpenMemoryJar();
-          return;
-        }
-        if (obj.userData.memory) {
-          const allMemories = museum.exhibitHandles.map((eh) => eh.memory);
-          callbacksRef.current.onSelectMemory(obj.userData.memory as MemoryExhibit, allMemories);
-          return;
+        if (typeof obj.userData.memoryIndex === 'number') {
+          callbacksRef.current.onSelectMemoryIndex(obj.userData.memoryIndex);
         }
       }
     };
@@ -562,25 +463,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     };
     window.addEventListener('resize', handleResize);
 
-    // Clamp couple position inside union of walkable floor boxes
-    const clampToWalkable = (nextPos: THREE.Vector3, prevPos: THREE.Vector3) => {
-      const insideAny = (x: number, z: number) =>
-        museum.walkableBoxes.some(
-          (b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ
-        );
-      if (insideAny(nextPos.x, nextPos.z)) return;
-      if (insideAny(nextPos.x, prevPos.z)) {
-        nextPos.z = prevPos.z;
-        return;
-      }
-      if (insideAny(prevPos.x, nextPos.z)) {
-        nextPos.x = prevPos.x;
-        return;
-      }
-      nextPos.copy(prevPos);
-    };
-
-    // Smooth velocity state for delta-time locomotion
     const vel = new THREE.Vector2(0, 0);
     const clock = new THREE.Clock();
     let frameId = 0;
@@ -613,7 +495,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       const elapsed = clock.getElapsedTime();
       const currStage = stageRef.current;
 
-      // Doors swing smoothly
       const doorAngle = currStage === 'entrance' ? 0 : 1.55;
       museum.leftDoorPivot.rotation.y = THREE.MathUtils.damp(
         museum.leftDoorPivot.rotation.y,
@@ -628,7 +509,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         dt
       );
 
-      // Locomotion with delta-time acceleration/deceleration
       let walkSpeed = 0;
       if (currStage === 'tour') {
         let inX = joystickVecRef.current.x;
@@ -653,10 +533,17 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
         const mag = vel.length();
         if (mag > 0.04) {
-          _vecA.copy(coupleRig.position);
-          _vecB.set(coupleRig.position.x + vel.x * dt, 0, coupleRig.position.z + vel.y * dt);
-          clampToWalkable(_vecB, _vecA);
-          coupleRig.position.copy(_vecB);
+          const b = museum.walkableBounds;
+          coupleRig.position.x = THREE.MathUtils.clamp(
+            coupleRig.position.x + vel.x * dt,
+            b.minX,
+            b.maxX
+          );
+          coupleRig.position.z = THREE.MathUtils.clamp(
+            coupleRig.position.z + vel.y * dt,
+            b.minZ,
+            b.maxZ
+          );
 
           const targetYaw = Math.atan2(-vel.x, -vel.y);
           let diff = targetYaw - coupleRig.rotation.y;
@@ -669,27 +556,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           savedCoupleYaw.current = coupleRig.rotation.y;
         }
 
-        // Detect active room & lazy-load photos + trigger room crossfade music
-        let detectedRoom = 'hallway';
-        for (const r of museum.rooms) {
-          if (r.id === 'hallway') continue;
-          if (
-            coupleRig.position.x >= r.bounds.minX &&
-            coupleRig.position.x <= r.bounds.maxX &&
-            coupleRig.position.z >= r.bounds.minZ &&
-            coupleRig.position.z <= r.bounds.maxZ
-          ) {
-            detectedRoom = r.id;
-            break;
-          }
-        }
-        if (detectedRoom !== rt.currentRoomId) {
-          rt.currentRoomId = detectedRoom;
-          museum.ensureRoomPhotosLoaded(detectedRoom);
-          callbacksRef.current.onRoomChange(detectedRoom);
-        }
-
-        // Trigger Proposal Sanctuary arrival
         const pZ = museum.proposalPosition.z;
         if (
           !rt.proposalTriggered &&
@@ -713,25 +579,22 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
       const continuousHearts =
         currStage === 'kissing'
-          ? _vecA.set(coupleRig.position.x, 0.2, coupleRig.position.z)
+          ? _vecA.set(coupleRig.position.x, 0.25, coupleRig.position.z)
           : null;
-      museum.updateParticles(dt, elapsed, continuousHearts);
+      museum.updateParticles(dt, continuousHearts);
 
-      // Camera Flights (easeInOutCubic) & Smooth Damping
       if (rt.flight.active) {
         rt.flight.elapsed += dt;
         const t = Math.min(1, rt.flight.elapsed / rt.flight.duration);
         const eased = easeInOutCubic(t);
         camera.position.lerpVectors(rt.flight.fromPos, rt.flight.toPos, eased);
         controls.target.lerpVectors(rt.flight.fromTarget, rt.flight.toTarget, eased);
-        if (t >= 1) {
-          rt.flight.active = false;
-        }
+        if (t >= 1) rt.flight.active = false;
       } else if (rt.autoCameraActive) {
         const pZ = museum.proposalPosition.z;
         if (currStage === 'entrance') {
           _camGoalPos.set(0, 2.05, 19.6);
-          _camGoalTarget.set(0, 1.85, 12.2);
+          _camGoalTarget.set(0, 1.85, 11.4);
         } else if (currStage === 'tour') {
           const sinY = Math.sin(coupleRig.rotation.y);
           const cosY = Math.cos(coupleRig.rotation.y);
@@ -740,11 +603,10 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             2.18,
             coupleRig.position.z + cosY * 3.85
           );
-          // Slight look-ahead while walking
           _camGoalTarget.set(
-            coupleRig.position.x - sinY * (1.35 + walkSpeed * 0.6),
+            coupleRig.position.x - sinY * (1.35 + walkSpeed * 0.55),
             1.42,
-            coupleRig.position.z - cosY * (1.35 + walkSpeed * 0.6)
+            coupleRig.position.z - cosY * (1.35 + walkSpeed * 0.55)
           );
         } else if (currStage === 'proposing' || currStage === 'proposal_modal') {
           _camGoalPos.set(-0.22, 1.72, pZ + 3.9);
@@ -753,7 +615,6 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           _camGoalPos.set(0, 1.65, pZ + 3.4);
           _camGoalTarget.set(0, 1.42, pZ - 1.2);
         } else if (currStage === 'kissing') {
-          // Slow-motion romantic orbit around the hugging couple!
           rt.kissOrbitAngle += dt * 0.22;
           const radius = 2.65;
           _camGoalPos.set(
@@ -781,7 +642,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         renderer.render(scene, camera);
       }
 
-      // Projected Nametag & Speech Bubble
+      // Projected floating nametag ("· Theo") and speech bubble ("please say yes 🥺")
       if (tagRef.current) {
         if (currStage === 'entrance' || currStage === 'proposal_modal') {
           tagRef.current.style.opacity = '0';
@@ -837,7 +698,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       }
       runtimeRef.current = null;
     };
-  }, [structureKey, joystickVecRef]);
+  }, [memoriesKey, settings.couple_names, senderLabel, joystickVecRef]);
 
   return (
     <div className="relative w-full h-full overflow-hidden">
@@ -847,15 +708,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         ref={bubbleRef}
         className="pointer-events-none absolute top-0 left-0 z-10 px-3.5 py-1.5 rounded-xl bg-white text-stone-900 text-xs sm:text-sm font-medium shadow-md border border-stone-200 transition-opacity duration-200 whitespace-nowrap opacity-0"
       >
-        {config.speechBubble}
+        please say yes 🥺
       </div>
 
       <div
         ref={tagRef}
-        className="pointer-events-none absolute top-0 left-0 z-10 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#181718]/85 text-white text-xs font-medium shadow-sm transition-opacity duration-150 whitespace-nowrap opacity-0"
+        className="pointer-events-none absolute top-0 left-0 z-10 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#181718]/88 text-white text-xs font-medium shadow-sm transition-opacity duration-150 whitespace-nowrap opacity-0"
       >
         <span className="w-1.5 h-1.5 rounded-full bg-teal-400" aria-hidden="true" />
-        <span>{config.senderName}</span>
+        <span>{senderLabel}</span>
       </div>
     </div>
   );

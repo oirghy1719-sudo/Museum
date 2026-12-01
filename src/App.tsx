@@ -1,111 +1,170 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Session } from '@supabase/supabase-js';
 import {
-  Check,
+  AlertCircle,
+  ArrowUpDown,
   ChevronDown,
   ChevronUp,
-  Compass,
-  Globe,
+  Clock,
   Heart,
-  Map as MapIcon,
-  Moon,
-  Music,
-  Pause,
-  Pencil,
-  Play,
+  Loader2,
   RotateCcw,
-  Share2,
-  SkipForward,
-  Sparkles,
-  Sun,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
-import { extractYouTubeId, romanticAudio } from './audio/romanticAudio';
-import { CustomizeModal } from './components/CustomizeModal';
-import { FloorPlanMapModal } from './components/FloorPlanMapModal';
-import { LoadingScreen } from './components/LoadingScreen';
-import { LoveLetterModal } from './components/LoveLetterModal';
-import { MemoryJarModal } from './components/MemoryJarModal';
+import { museumAudio } from './audio/museumAudio';
+import { AdminPage } from './components/AdminPage';
+import { Header } from './components/Header';
 import { MemoryLightbox } from './components/MemoryLightbox';
 import { MuseumViewport, TourTargetRequest } from './components/MuseumViewport';
 import { ProposalOverlay } from './components/ProposalOverlay';
+import { SetupNotice } from './components/SetupNotice';
+import { TimelineView } from './components/TimelineView';
 import { VirtualJoystick } from './components/VirtualJoystick';
-import { getT } from './i18n/translations';
-import { RoomRegionInfo } from './three/museumBuilder';
 import {
-  encodeGiftHash,
-  ExperienceStage,
-  loadInitialConfig,
-  MemoryExhibit,
-  MuseumConfig,
-  saveLocalConfig,
+  fetchMemories,
+  fetchMuseumSettings,
+  isSupabaseConfigured,
+  supabase,
+} from './lib/supabase';
+import { AvatarStage } from './three/avatars';
+import {
+  DEFAULT_SETTINGS,
+  MemoryRecord,
+  MuseumSettings,
+  SortOrder,
+  ViewMode,
 } from './types/museum';
 
+function readRoute(): '/' | '/admin' {
+  if (typeof window === 'undefined') return '/';
+  return window.location.pathname.startsWith('/admin') ? '/admin' : '/';
+}
+
+function parseSenderName(coupleNames: string): string {
+  const parts = (coupleNames || '').split(/&|and|\+/i);
+  const first = parts[0]?.trim();
+  return first || 'Theo';
+}
+
 export default function App() {
-  const [config, setConfig] = useState<MuseumConfig>(() => loadInitialConfig());
-  const [stage, setStage] = useState<ExperienceStage>('entrance');
-  const [loadProgress, setLoadProgress] = useState(0.15);
-  const [loadingDone, setLoadingDone] = useState(false);
+  const [route, setRoute] = useState<'/' | '/admin'>(() => readRoute());
+  const [viewMode, setViewMode] = useState<ViewMode>('gallery');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('asc');
 
-  const [rooms, setRooms] = useState<RoomRegionInfo[]>([]);
-  const [currentRoomId, setCurrentRoomId] = useState<string>('hallway');
-  const [decorateMode, setDecorateMode] = useState(false);
+  const [settings, setSettings] = useState<MuseumSettings>(DEFAULT_SETTINGS);
+  const [memories, setMemories] = useState<MemoryRecord[]>([]);
+  const [loadingData, setLoadingData] = useState<boolean>(isSupabaseConfigured);
+  const [dataError, setDataError] = useState<string | null>(null);
 
-  const [lightboxState, setLightboxState] = useState<{
-    list: MemoryExhibit[];
-    index: number;
-  } | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
+
+  // 3D Video Walkthrough state
+  const [stage, setStage] = useState<AvatarStage>('entrance');
+  const [activeExhibit, setActiveExhibit] = useState<number>(-1);
   const [noCount, setNoCount] = useState(0);
   const [accepted, setAccepted] = useState(false);
-
-  // Audio / Music player state
-  const [activeTrackId, setActiveTrackId] = useState<string>(
-    () => config.albums[0]?.songId || config.tracks[0]?.id || 'track-doowop'
-  );
-  const [musicPaused, setMusicPaused] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(0.7);
-  const [musicStarted, setMusicStarted] = useState(false);
-
-  // Modals & HUD state
   const [hudCollapsed, setHudCollapsed] = useState(false);
-  const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [mapOpen, setMapOpen] = useState(false);
-  const [letterOpen, setLetterOpen] = useState(false);
-  const [jarOpen, setJarOpen] = useState(false);
-  const [shareCopied, setShareCopied] = useState(false);
-
   const [tourRequest, setTourRequest] = useState<TourTargetRequest | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
 
   const joystickVecRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const t = useMemo(() => getT(config.language), [config.language]);
-
-  const activeTrack = useMemo(
-    () => config.tracks.find((tr) => tr.id === activeTrackId) || config.tracks[0],
-    [config.tracks, activeTrackId]
+  const senderLabel = useMemo(
+    () => parseSenderName(settings.couple_names),
+    [settings.couple_names]
   );
 
-  const youtubeVideoId = useMemo(() => {
-    if (!activeTrack || activeTrack.source !== 'youtube' || !activeTrack.url) return null;
-    return extractYouTubeId(activeTrack.url);
-  }, [activeTrack]);
-
-  // Dismiss loading screen smoothly once assets are ready (with safe fallback)
+  // Client-side SPA route synchronization
   useEffect(() => {
-    if (loadProgress >= 1) {
-      const id = window.setTimeout(() => setLoadingDone(true), 280);
-      return () => clearTimeout(id);
-    }
-  }, [loadProgress]);
-
-  useEffect(() => {
-    const fallbackId = window.setTimeout(() => setLoadingDone(true), 2400);
-    return () => clearTimeout(fallbackId);
+    const onPopState = () => {
+      setRoute(readRoute());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Keyboard shortcut 'H' to toggle tour HUD
+  const navigate = useCallback((path: '/' | '/admin') => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setRoute(path);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Supabase Auth session listener
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (mounted) {
+          setSession(data.session ?? null);
+          setAuthLoading(false);
+        }
+      })
+      .catch(() => {
+        if (mounted) setAuthLoading(false);
+      });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (mounted) {
+        setSession(nextSession ?? null);
+        setAuthLoading(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load settings & memories from Supabase
+  const loadMuseumData = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      setLoadingData(false);
+      return;
+    }
+
+    setLoadingData(true);
+    setDataError(null);
+    try {
+      const [loadedSettings, loadedMemories] = await Promise.all([
+        fetchMuseumSettings(),
+        fetchMemories(sortOrder),
+      ]);
+      setSettings(loadedSettings);
+      setMemories(loadedMemories);
+    } catch (err) {
+      setDataError(
+        err instanceof Error ? err.message : 'Unable to load collection from Supabase.'
+      );
+    } finally {
+      setLoadingData(false);
+    }
+  }, [sortOrder]);
+
+  useEffect(() => {
+    void loadMuseumData();
+  }, [loadMuseumData]);
+
+  useEffect(() => {
+    if (settings.couple_names) {
+      document.title = `${settings.couple_names} — Our Museum`;
+    }
+  }, [settings.couple_names]);
+
+  useEffect(() => {
+    museumAudio.setProposalSoftness(stage === 'proposing' || stage === 'proposal_modal');
+  }, [stage]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -122,128 +181,49 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [stage]);
 
-  // Soften music automatically during proposal moment
-  useEffect(() => {
-    romanticAudio.setProposalSoftness(stage === 'proposing' || stage === 'proposal_modal');
-  }, [stage]);
-
-  // Dispose audio engine on unmount
   useEffect(() => {
     return () => {
-      romanticAudio.dispose();
+      museumAudio.dispose();
     };
   }, []);
 
-  const playTrackById = useCallback(
-    (trackId: string, forceStart = false) => {
-      const found = config.tracks.find((tr) => tr.id === trackId) || config.tracks[0];
-      if (!found) return;
-      setActiveTrackId(found.id);
-      if (musicStarted || forceStart) {
-        romanticAudio.startTrack(found);
-      }
-    },
-    [config.tracks, musicStarted]
-  );
-
-  const handleEnterMuseum = () => {
-    setMusicStarted(true);
-    setMusicPaused(false);
-    romanticAudio.setVolume(volume);
-    romanticAudio.setMuted(muted);
-    romanticAudio.setPaused(false);
-    const initialTrack =
-      config.tracks.find((tr) => tr.id === activeTrackId) || config.tracks[0];
-    if (initialTrack) {
-      romanticAudio.startTrack(initialTrack);
-    }
-    romanticAudio.playDoorChime();
-    setStage('tour');
-  };
-
-  const handleTogglePlayPause = () => {
-    if (!musicStarted) {
-      setMusicStarted(true);
-      setMusicPaused(false);
-      romanticAudio.setPaused(false);
-      if (activeTrack) romanticAudio.startTrack(activeTrack);
-      return;
-    }
-    const nextPaused = !musicPaused;
-    setMusicPaused(nextPaused);
-    romanticAudio.setPaused(nextPaused);
-  };
-
-  const handleNextTrack = () => {
-    if (config.tracks.length === 0) return;
-    const idx = config.tracks.findIndex((tr) => tr.id === activeTrackId);
-    const nextTrack = config.tracks[(idx + 1) % config.tracks.length];
-    if (!nextTrack) return;
-    setMusicStarted(true);
-    setMusicPaused(false);
-    romanticAudio.setPaused(false);
-    setActiveTrackId(nextTrack.id);
-    romanticAudio.startTrack(nextTrack);
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSession(null);
   };
 
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
-    romanticAudio.setMuted(next);
-    if (!next && !musicStarted && activeTrack) {
-      setMusicStarted(true);
-      romanticAudio.startTrack(activeTrack);
-    }
+    museumAudio.setMuted(next);
+    if (!next) museumAudio.startMusic();
   };
 
-  const handleVolumeChange = (nextVol: number) => {
-    setVolume(nextVol);
-    romanticAudio.setVolume(nextVol);
-    if (nextVol > 0 && muted) {
-      setMuted(false);
-      romanticAudio.setMuted(false);
-    }
-  };
-
-  const handleRoomChange = useCallback(
-    (roomId: string) => {
-      setCurrentRoomId(roomId);
-      const roomInfo = rooms.find((r) => r.id === roomId);
-      if (roomInfo?.songId && roomInfo.songId !== activeTrackId && musicStarted) {
-        playTrackById(roomInfo.songId);
-      }
-    },
-    [rooms, activeTrackId, musicStarted, playTrackById]
-  );
-
-  const handleTeleportRoom = (roomId: string) => {
-    setMapOpen(false);
+  const handleEnterMuseum = () => {
+    museumAudio.startMusic();
+    museumAudio.playDoorChime();
     setStage('tour');
-    setCurrentRoomId(roomId);
-    setTourRequest({ type: 'teleport', roomId, nonce: Date.now() });
-    const roomInfo = rooms.find((r) => r.id === roomId);
-    if (roomInfo?.songId && musicStarted) {
-      playTrackById(roomInfo.songId);
-    }
+    setActiveExhibit(-1);
   };
 
-  const handleNextRoom = () => {
-    if (rooms.length === 0) {
-      handleGoToProposal();
-      return;
-    }
-    const currIdx = rooms.findIndex((r) => r.id === currentRoomId);
-    const nextIdx = currIdx + 1;
-    if (nextIdx < rooms.length) {
-      handleTeleportRoom(rooms[nextIdx].id);
+  const handleWalkToExhibit = (idx: number) => {
+    setActiveExhibit(idx);
+    setStage('tour');
+    setTourRequest({ type: 'exhibit', index: idx, nonce: Date.now() });
+  };
+
+  const handleNextStop = () => {
+    const nextIdx = activeExhibit + 1;
+    if (nextIdx < memories.length) {
+      handleWalkToExhibit(nextIdx);
     } else {
-      handleGoToProposal();
+      handleGoToSurprise();
     }
   };
 
-  const handleGoToProposal = () => {
-    setMapOpen(false);
-    setDecorateMode(false);
+  const handleGoToSurprise = () => {
+    setActiveExhibit(memories.length);
     setTourRequest({ type: 'proposal', nonce: Date.now() });
     setStage('proposing');
   };
@@ -261,35 +241,14 @@ export default function App() {
     });
   }, []);
 
-  const handleSelectMemory = useCallback(
-    (memory: MemoryExhibit, flatList: MemoryExhibit[]) => {
-      const idx = flatList.findIndex((m) => m.id === memory.id);
-      setLightboxState({
-        list: flatList,
-        index: idx >= 0 ? idx : 0,
-      });
-    },
-    []
-  );
-
   const handleProposalYes = () => {
     setAccepted(true);
-    setMusicStarted(true);
-    setMusicPaused(false);
-    romanticAudio.setPaused(false);
-    romanticAudio.setProposalSoftness(false);
-    const yesTrack =
-      config.tracks.find((tr) => tr.id === config.yesSongId) || activeTrack;
-    if (yesTrack) {
-      setActiveTrackId(yesTrack.id);
-      romanticAudio.startTrack(yesTrack);
-    }
-    romanticAudio.playCelebrationChord();
+    museumAudio.playCelebrationChord();
   };
 
   const handleProposalNo = () => {
     setNoCount((c) => c + 1);
-    romanticAudio.playSoftBoop();
+    museumAudio.playSoftBoop();
   };
 
   const handleCloseProposalModal = () => {
@@ -301,7 +260,7 @@ export default function App() {
   };
 
   const handleAcceptKiss = () => {
-    romanticAudio.playKissSparkle();
+    museumAudio.playKissSparkle();
     setStage('kissing');
   };
 
@@ -312,498 +271,338 @@ export default function App() {
   const handleReplay = () => {
     setAccepted(false);
     setNoCount(0);
-    setLightboxState(null);
-    setDecorateMode(false);
-    setCurrentRoomId('hallway');
+    setActiveExhibit(-1);
+    setLightboxIndex(null);
     setTourRequest({ type: 'reset', nonce: Date.now() });
     setStage('tour');
-    const firstTrack = config.tracks.find((tr) => tr.id === config.albums[0]?.songId);
-    if (firstTrack && musicStarted) {
-      playTrackById(firstTrack.id);
-    }
   };
 
-  const handleShareQuick = async () => {
-    const hash = encodeGiftHash(config);
-    const url = `${window.location.origin}${window.location.pathname}${hash}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setShareCopied(true);
-      window.setTimeout(() => setShareCopied(false), 2200);
-    } catch {
-      window.location.hash = hash;
-      setShareCopied(true);
-      window.setTimeout(() => setShareCopied(false), 2200);
-    }
-  };
-
-  const handleApplyConfig = (next: MuseumConfig) => {
-    setConfig(next);
-    saveLocalConfig(next);
-  };
-
-  const handleMoveDecorItem = useCallback((id: string, x: number, z: number) => {
-    setConfig((prev) => {
-      const updated: MuseumConfig = {
-        ...prev,
-        decorItems: prev.decorItems.map((d) => (d.id === id ? { ...d, x, z } : d)),
-      };
-      saveLocalConfig(updated);
-      return updated;
-    });
-  }, []);
-
-  const toggleLanguage = () => {
-    const nextLang = config.language === 'en' ? 'bn' : 'en';
-    const next = { ...config, language: nextLang } as MuseumConfig;
-    setConfig(next);
-    saveLocalConfig(next);
-  };
-
-  const toggleTimeOfDay = () => {
-    const nextTime = config.timeOfDay === 'day' ? 'night' : 'day';
-    const next: MuseumConfig = { ...config, timeOfDay: nextTime };
-    setConfig(next);
-    saveLocalConfig(next);
-  };
+  const is3DView = route === '/' && viewMode === 'gallery' && isSupabaseConfigured;
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#eae5dc] select-none">
-      {/* Loading Screen */}
-      {!loadingDone && !webglError && (
-        <LoadingScreen
-          senderName={config.senderName}
-          recipientName={config.recipientName}
-          museumTitle={config.museumTitle}
-          progress={loadProgress}
-          t={t}
+    <div
+      className={
+        is3DView
+          ? 'relative w-screen h-screen overflow-hidden bg-[#eae5dc] select-none flex flex-col'
+          : 'min-h-screen flex flex-col bg-[#EFEAE1] text-[#181617]'
+      }
+    >
+      <Header
+        route={route}
+        viewMode={viewMode}
+        isLoggedIn={Boolean(session?.user)}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        onNavigate={navigate}
+        onSelectView={setViewMode}
+        onSignOut={() => void handleSignOut()}
+      />
+
+      {route === '/admin' ? (
+        <AdminPage
+          session={session}
+          authLoading={authLoading}
+          settings={settings}
+          memories={memories}
+          onDataChanged={loadMuseumData}
         />
-      )}
-
-      {/* 3D Museum Viewport */}
-      {webglError ? (
-        <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-[#f4efe7]">
-          <h1 className="font-serif-display text-4xl font-semibold text-stone-900">
-            {config.museumTitle}
-          </h1>
-          <p className="mt-3 max-w-md text-sm text-stone-600">{webglError}</p>
-        </div>
-      ) : (
-        <MuseumViewport
-          config={config}
-          stage={stage}
-          noCount={noCount}
-          accepted={accepted}
-          decorateMode={decorateMode}
-          joystickVecRef={joystickVecRef}
-          tourRequest={tourRequest}
-          onLoadProgress={setLoadProgress}
-          onRoomsReady={setRooms}
-          onRoomChange={handleRoomChange}
-          onSelectMemory={handleSelectMemory}
-          onOpenLoveLetter={() => setLetterOpen(true)}
-          onOpenMemoryJar={() => setJarOpen(true)}
-          onReachProposalZone={handleReachProposalZone}
-          onOpenProposalModal={handleOpenProposalModal}
-          onMoveDecorItem={handleMoveDecorItem}
-          onWebglError={setWebglError}
-        />
-      )}
-
-      {/* Top Navigation & Controls Bar (no backdrop-blur over WebGL) */}
-      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 px-3 py-3 sm:px-5 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-1.5 rounded-lg bg-[#161517]/88 text-white shadow-sm border border-white/10">
-          <span className="font-serif-display text-base sm:text-lg font-semibold tracking-wide whitespace-nowrap">
-            {config.museumTitle}
-          </span>
-          <span className="text-stone-400 text-xs hidden sm:inline" aria-hidden="true">
-            ·
-          </span>
-          <span className="text-xs text-stone-300 hidden sm:inline whitespace-nowrap">
-            {config.senderName} &amp; {config.recipientName}
-          </span>
-        </div>
-
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Language Toggle EN / বাংলা */}
-          <button
-            type="button"
-            onClick={toggleLanguage}
-            className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#161517]/88 text-white hover:bg-[#161517] border border-white/10 text-xs font-medium inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>{config.language === 'en' ? 'বাংলা' : 'EN'}</span>
-          </button>
-
-          {/* Day / Night Toggle */}
-          <button
-            type="button"
-            onClick={toggleTimeOfDay}
-            aria-label={config.timeOfDay === 'day' ? t.nightMode : t.dayMode}
-            className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#161517]/88 text-white hover:bg-[#161517] border border-white/10 text-xs font-medium inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {config.timeOfDay === 'day' ? (
-              <>
-                <Sun className="w-3.5 h-3.5 text-amber-300" />
-                <span className="hidden md:inline">{t.dayMode}</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5 text-indigo-300" />
-                <span className="hidden md:inline">{t.nightMode}</span>
-              </>
-            )}
-          </button>
-
-          {/* Floor Plan Map Button */}
-          {stage !== 'entrance' && (
-            <button
-              type="button"
-              onClick={() => setMapOpen(true)}
-              className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#161517]/88 text-white hover:bg-[#161517] border border-white/10 text-xs font-medium inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <MapIcon className="w-3.5 h-3.5" />
-              <span>{t.map}</span>
-            </button>
-          )}
-
-          {/* Floor Drag Decorate Toggle */}
-          {stage === 'tour' && (
-            <button
-              type="button"
-              onClick={() => setDecorateMode((v) => !v)}
-              className={`h-9 px-2.5 sm:px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap ${
-                decorateMode
-                  ? 'bg-[#c83b5c] border-[#c83b5c] text-white'
-                  : 'bg-[#161517]/88 border-white/10 text-white hover:bg-[#161517]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
-                {decorateMode ? t.doneDecorating : t.decorateMode}
-              </span>
-            </button>
-          )}
-
-          {/* Customize Studio Button */}
-          <button
-            type="button"
-            onClick={() => setCustomizeOpen(true)}
-            className="h-9 px-3 sm:px-3.5 rounded-lg bg-white text-stone-900 hover:bg-stone-100 border border-stone-200 text-xs font-medium inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            <span>{t.customize}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Discreet YouTube Player when a YouTube track is active */}
-      {youtubeVideoId && musicStarted && !musicPaused && !muted && (
-        <div className="fixed top-14 right-4 z-10 w-44 h-24 rounded-lg overflow-hidden shadow-lg border border-white/20 bg-black">
-          <iframe
-            title={activeTrack?.title || 'YouTube Track'}
-            src={`https://www.youtube.com/embed/${youtubeVideoId}?autoplay=1&loop=1&playlist=${youtubeVideoId}`}
-            allow="autoplay; encrypted-media"
-            className="w-full h-full border-0"
-          />
-        </div>
-      )}
-
-      {/* Stage 0: Entrance Overlay */}
-      {stage === 'entrance' && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto max-w-md w-full rounded-xl bg-[#fbf8f3] border border-[#d9cbb5] shadow-xl px-6 py-5 text-center">
-            <p className="text-xs font-medium text-stone-500 tracking-wide">
-              {t.curatedFor} {config.recipientName} · {t.madeBy} {config.senderName}
-            </p>
-            <h1 className="mt-1 font-serif-display text-3xl font-semibold text-stone-900">
-              {config.museumTitle}
-            </h1>
-            <p className="mt-1.5 text-xs text-stone-600">{t.enterSubtitle}</p>
-            <button
-              type="button"
-              onClick={handleEnterMuseum}
-              className="mt-4 w-full sm:w-auto px-7 py-2.5 rounded-full bg-[#c83b5c] hover:bg-[#b12e4e] text-white text-sm font-medium shadow-md transition-colors cursor-pointer"
-            >
-              {t.enterMuseum}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Stage 1: Virtual Joystick (Bottom-Left) + Collapsible Bottom Tour & Music Dock */}
-      {stage === 'tour' && (
-        <>
-          <VirtualJoystick
-            onChange={(vec) => {
-              joystickVecRef.current = vec;
-            }}
-          />
-
-          <div
-            className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[min(92vw,680px)] transition-transform duration-300 ${
-              hudCollapsed ? 'translate-y-[calc(100%-30px)]' : 'translate-y-0'
-            }`}
-          >
-            <div className="flex justify-center mb-1">
-              <button
-                type="button"
-                onClick={() => setHudCollapsed((v) => !v)}
-                className="px-3 py-1 rounded-md bg-[#161517]/90 text-stone-200 hover:text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-sm"
-              >
-                {hudCollapsed ? (
-                  <>
-                    <ChevronUp className="w-3.5 h-3.5" />
-                    {t.showControls}
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-3.5 h-3.5" />
-                    {t.hideControls}
-                  </>
-                )}
-              </button>
+      ) : !isSupabaseConfigured ? (
+        <main className="flex-1 mx-auto max-w-6xl w-full px-4 sm:px-6 py-10">
+          <SetupNotice />
+        </main>
+      ) : viewMode === 'timeline' ? (
+        <main className="flex-1 mx-auto max-w-6xl w-full px-4 sm:px-6 py-8 sm:py-12">
+          <div className="pb-6 border-b border-[#D8CFC0] flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs tracking-widest uppercase text-[#7B7267]">
+                Chronological Collection
+              </p>
+              <h1 className="mt-1 font-serif-display text-3xl sm:text-5xl font-semibold text-[#181617]">
+                {settings.couple_names}
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm text-[#5B534B]">{settings.intro}</p>
             </div>
 
-            <div className="rounded-xl bg-[#161517]/92 border border-white/10 text-white px-3.5 py-2.5 shadow-xl space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {/* Music Player Controls */}
-                <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+              className="min-h-[40px] px-4 py-2 rounded-full border border-[#D8CFC0] bg-[#FBF9F4] hover:bg-white text-xs font-medium text-[#181617] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#c83b5c]" aria-hidden="true" />
+              <span>{sortOrder === 'asc' ? 'Oldest to Newest' : 'Newest to Oldest'}</span>
+            </button>
+          </div>
+
+          {loadingData ? (
+            <div className="py-24 text-center">
+              <Loader2 className="w-6 h-6 animate-spin mx-auto text-[#c83b5c]" />
+              <p className="mt-3 text-sm text-[#6E655B]">Loading timeline...</p>
+            </div>
+          ) : dataError ? (
+            <div
+              role="alert"
+              className="my-10 p-6 bg-rose-50 border border-rose-200 rounded-md text-rose-900 flex items-start gap-3 max-w-2xl mx-auto"
+            >
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-rose-700" aria-hidden="true" />
+              <div>
+                <h2 className="font-serif-display text-xl font-semibold">
+                  Could Not Load Memories
+                </h2>
+                <p className="mt-1 text-sm">{dataError}</p>
+              </div>
+            </div>
+          ) : memories.length === 0 ? (
+            <div className="my-12 p-10 text-center bg-[#FBF9F4] border border-[#DFD7C8] rounded-md max-w-xl mx-auto">
+              <h2 className="font-serif-display text-2xl font-semibold">No Memories Yet</h2>
+              <p className="mt-2 text-sm text-[#5B534B]">
+                Sign in at /admin to upload your first memory photograph.
+              </p>
+            </div>
+          ) : (
+            <div className="pt-8">
+              <TimelineView
+                memories={memories}
+                onSelectMemory={(idx) => setLightboxIndex(idx)}
+              />
+            </div>
+          )}
+        </main>
+      ) : (
+        /* Full-Screen 3D Museum Viewport matching the video */
+        <div className="relative flex-1 w-full overflow-hidden">
+          {webglError ? (
+            <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-[#f4efe7]">
+              <h1 className="font-serif-display text-4xl font-semibold text-stone-900">
+                {settings.couple_names}
+              </h1>
+              <p className="mt-3 max-w-md text-sm text-stone-600">{webglError}</p>
+            </div>
+          ) : (
+            <MuseumViewport
+              settings={settings}
+              memories={memories}
+              senderLabel={senderLabel}
+              stage={stage}
+              noCount={noCount}
+              accepted={accepted}
+              joystickVecRef={joystickVecRef}
+              tourRequest={tourRequest}
+              onSelectMemoryIndex={(idx) => setLightboxIndex(idx)}
+              onReachProposalZone={handleReachProposalZone}
+              onOpenProposalModal={handleOpenProposalModal}
+              onWebglError={setWebglError}
+            />
+          )}
+
+          {/* Stage 0: Classical Alabaster Museum Entrance Card */}
+          {stage === 'entrance' && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-7 z-20 flex justify-center px-4">
+              <div className="pointer-events-auto max-w-md w-full rounded-xl bg-[#fbf8f3]/96 border border-stone-300 shadow-xl px-6 py-5 text-center">
+                <p className="text-xs font-medium text-stone-500 tracking-wide">
+                  Our Museum · Curated Memories
+                </p>
+                <h1 className="mt-1 font-serif-display text-3xl sm:text-4xl font-semibold text-stone-900">
+                  {settings.couple_names}
+                </h1>
+                <p className="mt-1.5 text-xs sm:text-sm text-stone-600 leading-relaxed">
+                  {settings.intro}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleEnterMuseum}
+                  className="mt-4 w-full sm:w-auto px-8 py-2.5 rounded-full bg-[#c83b5c] hover:bg-[#b12e4e] text-white text-sm font-medium shadow-md transition-colors cursor-pointer"
+                >
+                  Enter Museum
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Stage 1: Walking Tour Controls (Virtual Joystick + Collapsible Bottom Dock) */}
+          {stage === 'tour' && (
+            <>
+              <VirtualJoystick
+                onChange={(vec) => {
+                  joystickVecRef.current = vec;
+                }}
+              />
+
+              <div
+                className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(94vw,760px)] transition-transform duration-300 ${
+                  hudCollapsed ? 'translate-y-[calc(100%-32px)]' : 'translate-y-0'
+                }`}
+              >
+                <div className="flex justify-center mb-1.5">
                   <button
                     type="button"
-                    onClick={handleTogglePlayPause}
-                    aria-label={musicPaused || !musicStarted ? 'Play' : 'Pause'}
-                    className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0"
+                    onClick={() => setHudCollapsed((v) => !v)}
+                    className="px-3 py-1 rounded-md bg-[#161517]/88 text-stone-200 hover:text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-sm"
                   >
-                    {musicPaused || !musicStarted ? (
-                      <Play className="w-3.5 h-3.5" />
+                    {hudCollapsed ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        Show Controls
+                      </>
                     ) : (
-                      <Pause className="w-3.5 h-3.5" />
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5" />
+                        Hide Controls
+                      </>
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleNextTrack}
-                    aria-label="Next Song"
-                    className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <SkipForward className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleToggleMute}
-                    aria-label={muted ? 'Unmute' : 'Mute'}
-                    className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    {muted ? (
-                      <VolumeX className="w-3.5 h-3.5 text-rose-300" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={muted ? 0 : volume}
-                    onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    aria-label="Volume"
-                    className="w-16 hidden sm:block accent-[#c83b5c] cursor-pointer"
-                  />
-                  <div className="hidden md:flex items-center gap-1.5 pl-1 min-w-0 max-w-[175px]">
-                    <Music className="w-3 h-3 text-rose-300 shrink-0" />
-                    <span className="text-[11px] text-stone-200 truncate">
-                      {activeTrack?.title || 'Music'}
-                    </span>
-                  </div>
                 </div>
 
-                {/* Room Navigation + Propose */}
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleNextRoom}
-                    className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Compass className="w-3.5 h-3.5" />
-                    <span>{t.nextRoom}</span>
-                  </button>
+                <div className="rounded-xl bg-[#161517]/92 border border-white/10 text-white px-4 py-3 shadow-xl">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {memories.map((mem, idx) => (
+                        <button
+                          key={mem.id}
+                          type="button"
+                          onClick={() => handleWalkToExhibit(idx)}
+                          className={`px-2.5 py-1.5 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
+                            activeExhibit === idx
+                              ? 'bg-[#c83b5c] text-white'
+                              : 'bg-white/10 text-stone-200 hover:bg-white/20'
+                          }`}
+                        >
+                          {String(idx + 1).padStart(2, '0')}
+                        </button>
+                      ))}
+                    </div>
 
+                    <div className="flex items-center gap-2">
+                      {memories.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleNextStop}
+                          className="px-3.5 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {activeExhibit < memories.length - 1
+                            ? 'Next Memory'
+                            : 'Walk to End'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleGoToSurprise}
+                        className="px-4 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Heart className="w-3.5 h-3.5" />
+                        Surprise
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="mt-2 text-[11px] text-stone-400">
+                    Use WASD / Joystick to walk · Drag to look · Click any framed photo to inspect
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Stage 2: Kneeling Proposal Prompt */}
+          {stage === 'proposing' && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center px-4">
+              <div className="pointer-events-auto rounded-xl bg-[#161517]/92 border border-white/10 text-white px-5 py-3 shadow-xl flex flex-wrap items-center justify-center gap-3">
+                <span className="text-xs sm:text-sm text-stone-200">
+                  Click the wall screen or open the question
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStage('proposal_modal')}
+                  className="px-5 py-2 rounded-full bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Answer {senderLabel}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Stage 4: Kiss Prompt ("Theo wants to kiss you") matching 00:16 */}
+          {stage === 'kiss_prompt' && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
+              <div className="pointer-events-auto rounded-full bg-[#1a1817]/94 border border-white/10 text-white pl-6 pr-2.5 py-2 shadow-2xl flex items-center gap-4">
+                <span className="text-sm font-medium whitespace-nowrap">
+                  {senderLabel} wants to kiss you
+                </span>
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleGoToProposal}
-                    className="px-3.5 py-1.5 rounded-lg bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    onClick={handleDeclineKiss}
+                    className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-stone-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <Heart className="w-3.5 h-3.5" />
-                    <span>{t.propose}</span>
+                    Not now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAcceptKiss}
+                    className="px-5 py-1.5 rounded-full bg-[#8f9d6c] hover:bg-[#7d8b5b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Yes
                   </button>
                 </div>
               </div>
-
-              <p className="text-[11px] text-stone-400 text-center sm:text-left truncate">
-                {decorateMode ? t.dragItemHint : t.walkHint}
-              </p>
             </div>
-          </div>
-        </>
-      )}
+          )}
 
-      {/* Stage 2: Kneeling Proposal Prompt */}
-      {stage === 'proposing' && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto rounded-xl bg-[#161517]/92 border border-white/10 text-white px-5 py-3 shadow-xl flex flex-wrap items-center justify-center gap-3">
-            <span className="text-xs sm:text-sm text-stone-200">{t.answerPrompt}</span>
-            <button
-              type="button"
-              onClick={() => setStage('proposal_modal')}
-              className="px-5 py-2 rounded-full bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {t.answerButton} {config.senderName}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Stage 4: Kiss Prompt ("Theo wants to kiss you") */}
-      {stage === 'kiss_prompt' && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto rounded-full bg-[#1a1817]/94 border border-white/10 text-white pl-6 pr-2.5 py-2 shadow-2xl flex items-center gap-4">
-            <span className="text-sm font-medium whitespace-nowrap">
-              {config.kissPrompt}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleDeclineKiss}
-                className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-stone-200 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {t.notNow}
-              </button>
-              <button
-                type="button"
-                onClick={handleAcceptKiss}
-                className="px-5 py-1.5 rounded-full bg-[#8f9d6c] hover:bg-[#7d8b5b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {t.yes}
-              </button>
+          {/* Stage 5: Slow-motion Kiss Orbit Finale Controls */}
+          {(stage === 'accepted' || stage === 'kissing') && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center px-4">
+              <div className="pointer-events-auto rounded-xl bg-[#161517]/92 border border-white/10 text-white px-4 py-2.5 shadow-xl flex flex-wrap items-center justify-center gap-2.5">
+                {stage === 'accepted' && (
+                  <button
+                    type="button"
+                    onClick={handleAcceptKiss}
+                    className="px-4 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Heart className="w-3.5 h-3.5" />
+                    Kiss {senderLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleReplay}
+                  className="px-3.5 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Replay Museum
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('timeline')}
+                  className="px-3.5 py-1.5 rounded-md bg-white text-stone-900 hover:bg-stone-100 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  View Timeline
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Interactive Proposal Wall Modal */}
+          {stage === 'proposal_modal' && (
+            <ProposalOverlay
+              senderName={senderLabel}
+              noCount={noCount}
+              accepted={accepted}
+              onClickYes={handleProposalYes}
+              onClickNo={handleProposalNo}
+              onClose={handleCloseProposalModal}
+            />
+          )}
         </div>
       )}
 
-      {/* Stage 5: Slow-Motion Orbit Ending Controls (Replay & Share) */}
-      {(stage === 'accepted' || stage === 'kissing') && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto rounded-xl bg-[#161517]/92 border border-white/10 text-white px-4 py-2.5 shadow-xl flex flex-wrap items-center justify-center gap-2.5">
-            {stage === 'accepted' && (
-              <button
-                type="button"
-                onClick={handleAcceptKiss}
-                className="px-4 py-1.5 rounded-md bg-[#c83b5c] hover:bg-[#b22f4f] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <Heart className="w-3.5 h-3.5" />
-                {t.kissButton} {config.senderName}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleReplay}
-              className="px-3.5 py-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              {t.replay}
-            </button>
-            <button
-              type="button"
-              onClick={handleShareQuick}
-              className="px-3.5 py-1.5 rounded-md bg-white text-stone-900 hover:bg-stone-100 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              {shareCopied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-700" />
-                  {t.copied}
-                </>
-              ) : (
-                <>
-                  <Share2 className="w-3.5 h-3.5" />
-                  {t.share}
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Interactive Proposal Wall Modal */}
-      {stage === 'proposal_modal' && (
-        <ProposalOverlay
-          config={config}
-          noCount={noCount}
-          accepted={accepted}
-          t={t}
-          onClickYes={handleProposalYes}
-          onClickNo={handleProposalNo}
-          onClose={handleCloseProposalModal}
-        />
-      )}
-
-      {/* Mini Floor Plan Map Modal */}
-      {mapOpen && (
-        <FloorPlanMapModal
-          rooms={rooms}
-          currentRoomId={currentRoomId}
-          t={t}
-          onTeleport={handleTeleportRoom}
-          onTeleportProposal={handleGoToProposal}
-          onClose={() => setMapOpen(false)}
-        />
-      )}
-
-      {/* Love Letter Desk Modal */}
-      {letterOpen && (
-        <LoveLetterModal
-          title={config.loveLetterTitle}
-          body={config.loveLetterBody}
-          senderName={config.senderName}
-          recipientName={config.recipientName}
-          t={t}
-          onClose={() => setLetterOpen(false)}
-        />
-      )}
-
-      {/* Memory Jar Modal */}
-      {jarOpen && (
-        <MemoryJarModal
-          notes={config.memoryJarNotes}
-          t={t}
-          onClose={() => setJarOpen(false)}
-        />
-      )}
-
-      {/* Memory Frame Lightbox */}
-      {lightboxState && (
-        <MemoryLightbox
-          memories={lightboxState.list}
-          activeIndex={lightboxState.index}
-          t={t}
-          onChangeIndex={(nextIdx) =>
-            setLightboxState((prev) => (prev ? { ...prev, index: nextIdx } : null))
-          }
-          onClose={() => setLightboxState(null)}
-        />
-      )}
-
-      {/* Customize & Decorate Studio Modal */}
-      {customizeOpen && (
-        <CustomizeModal
-          config={config}
-          currentRoomId={currentRoomId}
-          t={t}
-          onApply={handleApplyConfig}
-          onClose={() => setCustomizeOpen(false)}
-        />
-      )}
+      {/* Museum Lightbox (shared across 3D Museum & Timeline) */}
+      <MemoryLightbox
+        memories={memories}
+        activeIndex={lightboxIndex}
+        onChangeIndex={setLightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+      />
     </div>
   );
 }

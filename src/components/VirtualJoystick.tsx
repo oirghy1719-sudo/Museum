@@ -55,14 +55,13 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ onChange }) =>
         reset();
       }}
       onPointerCancel={reset}
-      className="relative w-24 h-24 rounded-full bg-[#1a1817]/55 border border-white/25 shadow-lg touch-none flex items-center justify-center cursor-pointer select-none"
+      className="fixed bottom-24 left-4 sm:bottom-6 sm:left-6 z-20 w-24 h-24 rounded-full bg-[#161517]/55 border border-white/25 flex items-center justify-center touch-none select-none shadow-lg"
     >
-      <div className="w-12 h-12 rounded-full border border-white/15 pointer-events-none" />
       <div
+        className="w-10 h-10 rounded-full bg-white/90 border border-stone-300 shadow-md pointer-events-none transition-transform duration-75"
         style={{
           transform: `translate3d(${knob.x}px, ${knob.y}px, 0)`,
         }}
-        className="absolute w-10 h-10 rounded-full bg-[#fbf8f3] border-2 border-[#d7b778] shadow-md pointer-events-none transition-transform duration-75"
       />
     </div>
   );
