@@ -27,6 +27,8 @@ const STEPS: StepNote[] = [
 class MuseumAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private roomToneGain: GainNode | null = null;
+  private roomToneSource: AudioBufferSourceNode | null = null;
   private timerId: number | null = null;
   private stepIdx = 0;
   private muted = false;
@@ -36,6 +38,11 @@ class MuseumAudioEngine {
   private getTargetGain(): number {
     if (this.muted) return 0;
     return this.proposalSoft ? 0.08 : 0.18;
+  }
+
+  private getRoomToneTargetGain(): number {
+    if (this.muted) return 0;
+    return this.proposalSoft ? 0.012 : 0.022;
   }
 
   private ensureContext(): AudioContext | null {
@@ -49,11 +56,63 @@ class MuseumAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.getTargetGain();
       this.masterGain.connect(this.ctx.destination);
+
+      this.roomToneGain = this.ctx.createGain();
+      this.roomToneGain.gain.value = 0;
+      this.roomToneGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  private startRoomTone(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.roomToneGain || this.roomToneSource) return;
+
+    // 3-second seamless soft brown-filtered architectural museum air bed
+    const sampleRate = ctx.sampleRate;
+    const len = sampleRate * 3;
+    const buffer = ctx.createBuffer(1, len, sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.02 * white) / 1.02;
+      data[i] = lastOut * 2.2;
+    }
+    // Crossfade edges for click-free seamless looping
+    const fadeSamples = Math.min(2048, Math.floor(len * 0.1));
+    for (let i = 0; i < fadeSamples; i++) {
+      const w = i / fadeSamples;
+      data[i] = data[i] * w + data[len - fadeSamples + i] * (1 - w);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 230;
+    lp.Q.value = 0.6;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 55;
+
+    src.connect(hp);
+    hp.connect(lp);
+    lp.connect(this.roomToneGain);
+    src.start();
+    this.roomToneSource = src;
+
+    this.roomToneGain.gain.setTargetAtTime(
+      this.getRoomToneTargetGain(),
+      ctx.currentTime,
+      0.8
+    );
   }
 
   private syncGain(): void {
@@ -62,6 +121,13 @@ class MuseumAudioEngine {
         this.getTargetGain(),
         this.ctx.currentTime,
         0.2
+      );
+    }
+    if (this.roomToneGain && this.ctx) {
+      this.roomToneGain.gain.setTargetAtTime(
+        this.getRoomToneTargetGain(),
+        this.ctx.currentTime,
+        0.35
       );
     }
   }
@@ -89,11 +155,13 @@ class MuseumAudioEngine {
 
   public unlock(): void {
     this.ensureContext();
+    this.startRoomTone();
   }
 
   public startMusic(fadeDurationSec = 0.2): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    this.startRoomTone();
 
     if (this.masterGain && fadeDurationSec > 0.25 && !this.muted) {
       this.masterGain.gain.cancelScheduledValues(ctx.currentTime);
@@ -220,10 +288,19 @@ class MuseumAudioEngine {
       clearInterval(this.timerId);
       this.timerId = null;
     }
+    if (this.roomToneSource) {
+      try {
+        this.roomToneSource.stop();
+      } catch {
+        // Ignore already stopped
+      }
+      this.roomToneSource = null;
+    }
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
       this.masterGain = null;
+      this.roomToneGain = null;
     }
   }
 }

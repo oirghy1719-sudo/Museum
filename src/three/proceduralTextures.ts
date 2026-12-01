@@ -285,56 +285,380 @@ export function createRickshawArtTexture(): THREE.CanvasTexture {
 
 export function createFacadeSignTexture(text: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = 1024;
+  canvas.height = 224;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#fbf8f2';
-  ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = '#ceb27a';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(4, 4, 504, 120);
+  const bg = ctx.createLinearGradient(0, 0, 0, 224);
+  bg.addColorStop(0, '#f9f5ec');
+  bg.addColorStop(1, '#efe7d8');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 1024, 224);
 
-  ctx.fillStyle = '#25211e';
-  ctx.font = '600 44px "Cormorant Garamond", Georgia, serif';
+  ctx.strokeStyle = '#c4a265';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(10, 10, 1004, 204);
+  ctx.strokeStyle = 'rgba(196, 162, 101, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 20, 984, 184);
+
+  ctx.fillStyle = '#1f1b18';
+  const safeText = (text || 'Our Museum').trim();
+  const fontSize = safeText.length > 26 ? 56 : safeText.length > 18 ? 68 : 78;
+  ctx.font = `600 ${fontSize}px "Cormorant Garamond", Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text || 'Our Museum', 256, 66);
+  ctx.fillText(safeText, 512, 114, 920);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const clean = (text || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const test = current ? `${current} ${words[i]}` : words[i];
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test;
+    } else {
+      if (current) lines.push(current);
+      current = words[i];
+      if (lines.length === maxLines - 1) {
+        const rest = [current, ...words.slice(i + 1)].join(' ');
+        let trimmed = rest;
+        while (trimmed.length > 3 && ctx.measureText(`${trimmed}…`).width > maxWidth) {
+          trimmed = trimmed.slice(0, -1);
+        }
+        lines.push(trimmed.length < rest.length ? `${trimmed.trim()}…` : trimmed);
+        return lines;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, maxLines);
+}
+
 export function createPlacardTexture(
   title: string,
   dateStr: string,
-  indexNumber: number
+  caption = '',
+  indexNumber = 1,
+  style: 'white' | 'gold' = 'white'
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 192;
+  canvas.height = 320;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#fcfaf6';
-  ctx.fillRect(0, 0, 512, 192);
-  ctx.strokeStyle = '#d9c8a9';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(3, 3, 506, 186);
+  if (style === 'gold') {
+    const grad = ctx.createLinearGradient(0, 0, 512, 320);
+    grad.addColorStop(0, '#ead8b1');
+    grad.addColorStop(0.5, '#f4e8ca');
+    grad.addColorStop(1, '#dfc58e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 320);
+    ctx.strokeStyle = '#9c7c3e';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, 496, 304);
+  } else {
+    ctx.fillStyle = '#fcfaf6';
+    ctx.fillRect(0, 0, 512, 320);
+    ctx.strokeStyle = '#d4c3a3';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, 496, 304);
+  }
 
-  ctx.fillStyle = '#8b7b68';
-  ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'center';
+  ctx.fillStyle = style === 'gold' ? '#5c4724' : '#7a6e60';
+  ctx.font = '600 18px "Cormorant Garamond", Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
   ctx.fillText(
-    `PLATE ${String(indexNumber).padStart(2, '0')}  ·  ${dateStr || ''}`.toUpperCase(),
-    256,
-    54
+    `NO. ${String(indexNumber).padStart(2, '0')}  ·  ${dateStr || ''}`.toUpperCase(),
+    32,
+    28
   );
 
-  ctx.fillStyle = '#1b1917';
+  ctx.fillStyle = '#1b1815';
   ctx.font = '600 34px "Cormorant Garamond", Georgia, serif';
-  const safeTitle = title.length > 26 ? `${title.slice(0, 25)}…` : title;
-  ctx.fillText(safeTitle, 256, 118);
+  const safeTitle = title.length > 30 ? `${title.slice(0, 29)}…` : title;
+  ctx.fillText(safeTitle, 32, 60, 448);
+
+  // Delicate divider line
+  ctx.strokeStyle = style === 'gold' ? 'rgba(130, 98, 44, 0.35)' : 'rgba(180, 162, 132, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(32, 108);
+  ctx.lineTo(140, 108);
+  ctx.stroke();
+
+  if (caption && caption.trim()) {
+    ctx.fillStyle = style === 'gold' ? '#362b18' : '#4a433c';
+    ctx.font = '500 22px "Cormorant Garamond", Georgia, serif';
+    const lines = wrapLines(ctx, caption, 448, 4);
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, 32, 128 + idx * 34, 448);
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createPlasterWallTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f6f1e8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle Venetian plaster clouding (smooth radial washes, zero harsh noise/dithering)
+  const washes: Array<[number, number, number, string]> = [
+    [120, 130, 190, 'rgba(236, 228, 214, 0.28)'],
+    [380, 340, 210, 'rgba(232, 222, 208, 0.25)'],
+    [390, 110, 160, 'rgba(255, 252, 246, 0.32)'],
+    [130, 400, 175, 'rgba(255, 250, 242, 0.26)'],
+  ];
+  washes.forEach(([x, y, r, col]) => {
+    const g = ctx.createRadialGradient(x, y, 10, x, y, r);
+    g.addColorStop(0, col);
+    g.addColorStop(1, 'rgba(246, 241, 232, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1);
+  return tex;
+}
+
+export function createHerringboneOakTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#d4b895';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const plankW = 64;
+  const plankL = 128;
+  const oakShades = ['#d8be9c', '#ceb18d', '#dfc7a8', '#c8a984', '#d4b692'];
+
+  const drawPlank = (x: number, y: number, w: number, h: number, idx: number) => {
+    ctx.fillStyle = oakShades[idx % oakShades.length];
+    ctx.fillRect(x, y, w, h);
+
+    // Subtle longitudinal wood grain lines
+    ctx.strokeStyle = 'rgba(138, 102, 64, 0.14)';
+    ctx.lineWidth = 1;
+    const horizontal = w > h;
+    const count = 4;
+    for (let g = 1; g <= count; g++) {
+      ctx.beginPath();
+      if (horizontal) {
+        const py = y + (g / (count + 1)) * h;
+        ctx.moveTo(x + 2, py);
+        ctx.lineTo(x + w - 2, py + ((idx % 2) * 2 - 1));
+      } else {
+        const px = x + (g / (count + 1)) * w;
+        ctx.moveTo(px, y + 2);
+        ctx.lineTo(px + ((idx % 2) * 2 - 1), y + h - 2);
+      }
+      ctx.stroke();
+    }
+
+    // Fine bevel seam
+    ctx.strokeStyle = 'rgba(104, 76, 46, 0.24)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  };
+
+  // Classic alternating parquet / herringbone tile grid
+  let idx = 0;
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      const bx = col * plankL;
+      const by = row * plankL;
+      if ((row + col) % 2 === 0) {
+        drawPlank(bx, by, plankL, plankW, idx++);
+        drawPlank(bx, by + plankW, plankL, plankW, idx++);
+      } else {
+        drawPlank(bx, by, plankW, plankL, idx++);
+        drawPlank(bx + plankW, by, plankW, plankL, idx++);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 10);
+  return tex;
+}
+
+export function createCarpetRunnerTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich muted museum claret runner
+  ctx.fillStyle = '#742233';
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Subtle woven textile cross-hatch
+  ctx.fillStyle = 'rgba(255, 232, 224, 0.035)';
+  for (let y = 0; y < 512; y += 6) {
+    ctx.fillRect(0, y, 256, 2);
+  }
+  ctx.fillStyle = 'rgba(30, 8, 14, 0.07)';
+  for (let x = 0; x < 256; x += 6) {
+    ctx.fillRect(x, 0, 2, 512);
+  }
+
+  // Brushed gold & cream border stripes along left/right edges
+  ctx.fillStyle = '#c8a664';
+  ctx.fillRect(14, 0, 8, 512);
+  ctx.fillRect(234, 0, 8, 512);
+
+  ctx.fillStyle = '#efe0be';
+  ctx.fillRect(26, 0, 3, 512);
+  ctx.fillRect(227, 0, 3, 512);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 14);
+  return tex;
+}
+
+export function createGalleryTitleTexture(
+  title: string,
+  subtitle = ''
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 1024, 256);
+
+  // Subtle translucent ivory backing plaque with slim gold rules
+  ctx.fillStyle = 'rgba(249, 245, 237, 0.94)';
+  ctx.fillRect(24, 24, 976, 208);
+
+  ctx.strokeStyle = '#c5a567';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(32, 32, 960, 192);
+
+  if (subtitle) {
+    ctx.fillStyle = '#7e6c56';
+    ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(subtitle.toUpperCase(), 512, 82, 880);
+  }
+
+  ctx.fillStyle = '#1f1b18';
+  ctx.font = '600 66px "Cormorant Garamond", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 512, subtitle ? 148 : 128, 900);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createBrassNameplateTexture(
+  yourName: string,
+  partnerName: string
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 224;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 768, 224);
+  grad.addColorStop(0, '#c7a45d');
+  grad.addColorStop(0.5, '#ebd39b');
+  grad.addColorStop(1, '#b89149');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 768, 224);
+
+  ctx.strokeStyle = '#6f5321';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(12, 12, 744, 200);
+
+  ctx.fillStyle = '#473311';
+  ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PERMANENT COLLECTION OF', 384, 64);
+
+  const label = `${yourName.trim() || 'Partner 1'} & ${partnerName.trim() || 'Partner 2'}`;
+  const fontSize = label.length > 26 ? 44 : 56;
+  ctx.fillStyle = '#231808';
+  ctx.font = `600 ${fontSize}px "Cormorant Garamond", Georgia, serif`;
+  ctx.fillText(label, 384, 134, 680);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createGuestBookTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#fbf7ee';
+  ctx.fillRect(0, 0, 512, 320);
+
+  // Center spine crease
+  const spineGrad = ctx.createLinearGradient(236, 0, 276, 0);
+  spineGrad.addColorStop(0, 'rgba(120, 100, 78, 0)');
+  spineGrad.addColorStop(0.5, 'rgba(120, 100, 78, 0.25)');
+  spineGrad.addColorStop(1, 'rgba(120, 100, 78, 0)');
+  ctx.fillStyle = spineGrad;
+  ctx.fillRect(236, 0, 40, 320);
+
+  ctx.fillStyle = '#3b3228';
+  ctx.font = '600 24px "Cormorant Garamond", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Guest Book', 128, 56);
+  ctx.fillText('Signatures', 384, 56);
+
+  ctx.strokeStyle = 'rgba(155, 138, 114, 0.45)';
+  ctx.lineWidth = 1.5;
+  for (let y = 94; y <= 274; y += 30) {
+    ctx.beginPath();
+    ctx.moveTo(34, y);
+    ctx.lineTo(226, y);
+    ctx.moveTo(286, y);
+    ctx.lineTo(478, y);
+    ctx.stroke();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

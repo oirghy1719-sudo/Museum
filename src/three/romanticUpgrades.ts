@@ -357,12 +357,11 @@ export function buildFlowerTunnel(
  */
 export function buildHangingOrnaments(
   scene: THREE.Scene,
-  startGalleryZ: number,
-  bayCount: number,
-  baySpacing: number,
+  anchorZs: number[],
   proposalZ: number,
   backWallZ: number,
   wallHeight: number,
+  sanctuaryCeilingHeight: number,
   roseGeo: THREE.BufferGeometry,
   heartGeo: THREE.BufferGeometry,
   track: <T extends { dispose: () => void }>(item: T) => T
@@ -370,6 +369,7 @@ export function buildHangingOrnaments(
   interface StrandSpec {
     ax: number;
     az: number;
+    anchorY: number;
     length: number;
     phase: number;
     speed: number;
@@ -381,12 +381,20 @@ export function buildHangingOrnaments(
   const strands: StrandSpec[] = [];
   let idxSeed = 0;
 
-  const pushStrand = (ax: number, az: number, length: number, hasHeart: boolean, hasStar: boolean) => {
+  const pushStrand = (
+    ax: number,
+    az: number,
+    anchorY: number,
+    length: number,
+    hasHeart: boolean,
+    hasStar: boolean
+  ) => {
     idxSeed++;
     strands.push({
       ax,
       az,
-      length: THREE.MathUtils.clamp(length, 0.55, 1.45), // bottom y >= 4.6 - 1.45 = 3.15m (well above head & frames!)
+      anchorY,
+      length: THREE.MathUtils.clamp(length, 0.55, 1.38),
       phase: idxSeed * 1.17,
       speed: 0.75 + (idxSeed % 4) * 0.14,
       roseCount: length > 1.05 ? 3 : 2,
@@ -395,35 +403,26 @@ export function buildHangingOrnaments(
     });
   };
 
-  // Main gallery strands placed in aisle gaps between bays and along outer ceiling edges (never blocking photos)
-  for (let b = 0; b < bayCount; b++) {
-    const bayZ = startGalleryZ - b * baySpacing;
-    const gapZ = bayZ - baySpacing * 0.5;
-    pushStrand(-3.85, bayZ + 1.9, 0.72 + (b % 3) * 0.24, true, b % 2 === 0);
-    pushStrand(3.85, bayZ + 1.9, 0.92 + ((b + 1) % 3) * 0.22, true, b % 2 === 1);
-    pushStrand(-1.42, gapZ, 0.68 + ((b + 1) % 2) * 0.28, b % 2 === 0, true);
-    pushStrand(1.42, gapZ, 0.84 + (b % 2) * 0.26, b % 2 === 1, true);
-    pushStrand(-4.4, gapZ, 1.18 + (b % 2) * 0.2, true, false);
-    pushStrand(4.4, gapZ, 1.08 + ((b + 1) % 2) * 0.25, true, false);
-  }
+  // Place delicate hanging rose/heart strands flanking outer coffer bays (clear of skylights & chandeliers)
+  anchorZs.forEach((az, b) => {
+    pushStrand(-4.6, az + 1.4, wallHeight, 0.78 + (b % 3) * 0.2, true, b % 2 === 0);
+    pushStrand(4.6, az + 1.4, wallHeight, 0.88 + ((b + 1) % 3) * 0.18, true, b % 2 === 1);
+    pushStrand(-4.6, az - 1.4, wallHeight, 0.96 + (b % 2) * 0.2, b % 2 === 0, true);
+    pushStrand(4.6, az - 1.4, wallHeight, 0.84 + ((b + 1) % 2) * 0.22, b % 2 === 1, true);
+  });
 
-  // Proposal Sanctuary flanking strands (keeping central sightline to proposal screen & neon sign clear)
-  const sanctZ1 = proposalZ + 2.4;
-  const sanctZ2 = backWallZ + 1.5;
-  pushStrand(-3.6, sanctZ1, 1.12, true, true);
-  pushStrand(3.6, sanctZ1, 1.24, true, true);
-  pushStrand(-4.5, (sanctZ1 + sanctZ2) / 2, 1.32, true, false);
-  pushStrand(4.5, (sanctZ1 + sanctZ2) / 2, 1.28, true, false);
-  pushStrand(-3.4, sanctZ2, 0.95, true, true);
-  pushStrand(3.4, sanctZ2, 1.02, true, true);
+  // Proposal Sanctuary flanking strands (keeping central chandelier & screen sightline completely clear)
+  const sanctZ1 = proposalZ + 2.5;
+  const sanctZ2 = backWallZ + 1.65;
+  pushStrand(-4.7, sanctZ1, sanctuaryCeilingHeight, 1.18, true, true);
+  pushStrand(4.7, sanctZ1, sanctuaryCeilingHeight, 1.24, true, true);
+  pushStrand(-4.95, (sanctZ1 + sanctZ2) / 2, sanctuaryCeilingHeight, 1.32, true, false);
+  pushStrand(4.95, (sanctZ1 + sanctZ2) / 2, sanctuaryCeilingHeight, 1.28, true, false);
+  pushStrand(-4.4, sanctZ2, sanctuaryCeilingHeight, 1.05, true, true);
+  pushStrand(4.4, sanctZ2, sanctuaryCeilingHeight, 1.1, true, true);
 
-  // Subtle warm lights high in main gallery & proposal canopy
-  const galleryGlow = new THREE.PointLight('#ffe8cb', 0.48, 14, 1.8);
-  galleryGlow.position.set(0, wallHeight - 0.55, startGalleryZ - (bayCount - 1) * baySpacing * 0.5);
-  scene.add(galleryGlow);
-
-  const sanctGlow = new THREE.PointLight('#ffe2cf', 0.52, 11, 1.8);
-  sanctGlow.position.set(0, wallHeight - 0.5, proposalZ + 1.2);
+  const sanctGlow = new THREE.PointLight('#ffe2cf', 0.52, 12, 1.8);
+  sanctGlow.position.set(0, sanctuaryCeilingHeight - 0.8, proposalZ + 1.0);
   scene.add(sanctGlow);
 
   // Count instances
@@ -498,8 +497,8 @@ export function buildHangingOrnaments(
       const tipX = s.ax + Math.sin(swayZ) * s.length;
       const tipZ = s.az + Math.sin(swayX) * s.length;
 
-      // Cord anchored at (ax, wallHeight, az)
-      _dummy.position.set(s.ax, wallHeight, s.az);
+      // Cord anchored at (ax, anchorY, az)
+      _dummy.position.set(s.ax, s.anchorY, s.az);
       _dummy.rotation.set(swayX, 0, swayZ);
       _dummy.scale.set(1, s.length, 1);
       _dummy.updateMatrix();
@@ -511,7 +510,7 @@ export function buildHangingOrnaments(
         const d = s.length * frac;
         _dummy.position.set(
           s.ax + Math.sin(swayZ) * d,
-          wallHeight - d,
+          s.anchorY - d,
           s.az + Math.sin(swayX) * d
         );
         _dummy.rotation.set(swayX * 1.4, elapsed * 0.3 + s.phase + r, swayZ * 1.4);
@@ -525,7 +524,7 @@ export function buildHangingOrnaments(
         const heartD = s.hasStar ? s.length * 0.78 : s.length;
         _dummy.position.set(
           s.ax + Math.sin(swayZ) * heartD,
-          wallHeight - heartD,
+          s.anchorY - heartD,
           s.az + Math.sin(swayX) * heartD
         );
         _dummy.rotation.set(swayX, elapsed * 0.42 + s.phase, swayZ);
@@ -536,7 +535,7 @@ export function buildHangingOrnaments(
 
       // Small warm star lantern at the tip
       if (s.hasStar) {
-        _dummy.position.set(tipX, wallHeight - s.length - 0.02, tipZ);
+        _dummy.position.set(tipX, s.anchorY - s.length - 0.02, tipZ);
         _dummy.rotation.set(swayX * 0.6, elapsed * 0.55 + s.phase, swayZ * 0.6);
         _dummy.scale.setScalar(0.95);
         _dummy.updateMatrix();
@@ -563,7 +562,8 @@ export function buildNameNeonSign(
   backWallZ: number,
   maxAnisotropy: number,
   goldTrimMat: THREE.Material,
-  track: <T extends { dispose: () => void }>(item: T) => T
+  track: <T extends { dispose: () => void }>(item: T) => T,
+  signY = 3.88
 ): NameNeonSignHandles {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -578,7 +578,7 @@ export function buildNameNeonSign(
     track(new THREE.BoxGeometry(3.86, 0.88, 0.09)),
     goldTrimMat
   );
-  bezel.position.set(0, 3.88, backWallZ + 0.25);
+  bezel.position.set(0, signY, backWallZ + 0.25);
   scene.add(bezel);
 
   const signMat = track(
@@ -591,7 +591,7 @@ export function buildNameNeonSign(
     track(new THREE.PlaneGeometry(3.72, 0.76)),
     signMat
   );
-  signPlane.position.set(0, 3.88, backWallZ + 0.305);
+  signPlane.position.set(0, signY, backWallZ + 0.305);
   scene.add(signPlane);
 
   // Subtle mirrored copy for the polished marble floor reflection
@@ -606,11 +606,11 @@ export function buildNameNeonSign(
     track(new THREE.PlaneGeometry(3.72, 0.76)),
     mirrorMat
   );
-  mirrorMesh.position.set(0, -3.88, backWallZ + 0.305);
+  mirrorMesh.position.set(0, -signY, backWallZ + 0.305);
   mirrorMesh.scale.y = -1;
 
   const neonLight = new THREE.PointLight('#ff82b6', 0, 7.2, 1.7);
-  neonLight.position.set(0, 3.88, backWallZ + 1.05);
+  neonLight.position.set(0, signY, backWallZ + 1.05);
   scene.add(neonLight);
 
   let wasActive = false;

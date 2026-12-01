@@ -8,13 +8,29 @@ import {
   RoomThemesMap,
 } from '../types/museum';
 import type { BengaliAssetKit } from './bengaliProps';
-import type { StarCeilingSystem } from './starCeiling';
 import {
+  buildCircularMarbleDais,
+  buildCushionedBench,
+  buildGlassDisplayCase,
+  buildMarblePlinthWithSculpture,
+  buildReceptionDesk,
+  buildStatementChandelier,
+  buildVelvetDrapes,
+  buildVelvetStanchions,
+  MuseumMaterialPalette,
+} from './museumFurniture';
+import {
+  createBrassNameplateTexture,
+  createCarpetRunnerTexture,
+  createContactShadowTexture,
   createFacadeSignTexture,
   createFallbackMemoryTexture,
   createFrameWallShadowTexture,
+  createGalleryTitleTexture,
+  createHerringboneOakTexture,
   createMuseumFloorTexture,
   createPlacardTexture,
+  createPlasterWallTexture,
   drawProposalScreenCanvas,
   drawSecretBannerCanvas,
   ProposalScreenOptions,
@@ -28,18 +44,36 @@ import {
   PetalRainMode,
   TunnelBounds,
 } from './romanticUpgrades';
+import type { StarCeilingSystem } from './starCeiling';
 
 export interface ExhibitStop {
   index: number;
+  galleryIndex: number;
   memory: MemoryRecord;
   walkPos: THREE.Vector3;
   walkYaw: number;
+  framePos: THREE.Vector3;
 }
 
 export interface FrameTargetInfo {
   memoryId: string;
   index: number;
+  galleryIndex: number;
   pos: THREE.Vector3;
+}
+
+export interface ObstacleBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface GalleryZoneInfo {
+  index: number;
+  title: string;
+  zMin: number;
+  zMax: number;
 }
 
 export interface MuseumSceneHandles {
@@ -50,8 +84,15 @@ export interface MuseumSceneHandles {
   danceCenter: THREE.Vector3;
   proposalScreenMesh: THREE.Mesh;
   proposalPosition: THREE.Vector3;
+  entranceStartPos: THREE.Vector3;
+  doorZ: number;
+  daisCenterZ: number;
+  daisOuterRadius: number;
+  daisInnerRadius: number;
   exhibitStops: ExhibitStop[];
   frameTargets: FrameTargetInfo[];
+  galleryZones: GalleryZoneInfo[];
+  obstacles: ObstacleBox[];
   walkableBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   secretDoorPos: THREE.Vector3;
   secretRoomCenter: THREE.Vector3;
@@ -65,6 +106,9 @@ export interface MuseumSceneHandles {
   };
   decorGroup: THREE.Group;
   tunnelBounds: TunnelBounds;
+  getFloorHeightAt: (x: number, z: number) => number;
+  loadGalleryPhotos: (galleryIndex: number) => void;
+  loadAllGalleryPhotos: () => void;
   updateMuseumTitle: (title: string) => void;
   updateCoupleNames: (yourName: string, partnerName: string) => void;
   updateProposalScreen: (opts: ProposalScreenOptions) => void;
@@ -96,6 +140,27 @@ interface FloatingParticle {
   active: boolean;
 }
 
+interface LazyFrameTask {
+  galleryIndex: number;
+  url: string | null;
+  photoMat: THREE.MeshBasicMaterial;
+  photoMesh: THREE.Mesh;
+  matte: THREE.Mesh;
+  outerFrame: THREE.Mesh;
+  wallShadow: THREE.Mesh;
+  haloMesh: THREE.Mesh;
+  bar: THREE.Mesh;
+  placard: THREE.Mesh;
+  maxW: number;
+  maxH: number;
+  matPad: number;
+  framePad: number;
+  wallSide: -1 | 1;
+  frameZ: number;
+  frameY: number;
+  loaded: boolean;
+}
+
 function createHeartGeometry(): THREE.ExtrudeGeometry {
   const s = new THREE.Shape();
   s.moveTo(0, -0.09);
@@ -115,73 +180,93 @@ function createHeartGeometry(): THREE.ExtrudeGeometry {
   return geo;
 }
 
-function buildPottedPlant(
+function createSpotBeamTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(128, 86, 12, 128, 128, 124);
+  grad.addColorStop(0, 'rgba(255, 240, 210, 0.34)');
+  grad.addColorStop(0.5, 'rgba(255, 232, 192, 0.14)');
+  grad.addColorStop(1, 'rgba(255, 232, 192, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildTallPottedPlant(
   withBlushFlowers: boolean,
-  track: <T extends { dispose: () => void }>(item: T) => T
+  mats: MuseumMaterialPalette,
+  track: <T extends { dispose: () => void }>(item: T) => T,
+  castShadow: boolean
 ): THREE.Group {
   const grp = new THREE.Group();
 
-  const potMat = track(
-    new THREE.MeshStandardMaterial({ color: '#f5efe6', roughness: 0.55 })
+  const shadow = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(0.95, 0.95)),
+    mats.contactShadow
   );
-  const rimMat = track(
-    new THREE.MeshStandardMaterial({ color: '#cfb074', roughness: 0.35, metalness: 0.72 })
-  );
-  const soilMat = track(
-    new THREE.MeshStandardMaterial({ color: '#4d3e34', roughness: 0.92 })
-  );
-  const leafMat = track(
-    new THREE.MeshStandardMaterial({ color: '#6b9470', roughness: 0.65 })
-  );
-  const petalMat = track(
-    new THREE.MeshStandardMaterial({ color: '#f2b8c6', roughness: 0.55 })
-  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.012;
+  grp.add(shadow);
 
   const pot = new THREE.Mesh(
-    track(new THREE.CylinderGeometry(0.24, 0.18, 0.42, 16)),
-    potMat
+    track(new THREE.CylinderGeometry(0.28, 0.2, 0.52, 16)),
+    mats.marble
   );
-  pot.position.y = 0.21;
+  pot.position.y = 0.26;
+  pot.castShadow = castShadow;
+  pot.receiveShadow = castShadow;
   grp.add(pot);
 
   const rim = new THREE.Mesh(
-    track(new THREE.TorusGeometry(0.24, 0.02, 8, 20)),
-    rimMat
+    track(new THREE.TorusGeometry(0.28, 0.022, 8, 22)),
+    mats.gold
   );
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.42;
+  rim.position.y = 0.52;
   grp.add(rim);
 
-  const soil = new THREE.Mesh(
-    track(new THREE.CircleGeometry(0.22, 14)),
-    soilMat
+  const trunk = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.032, 0.045, 0.72, 8)),
+    mats.darkOak
   );
-  soil.rotation.x = -Math.PI / 2;
-  soil.position.y = 0.415;
-  grp.add(soil);
+  trunk.position.y = 0.8;
+  grp.add(trunk);
 
-  const leafGeo = track(new THREE.ConeGeometry(0.08, 0.48, 7));
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const leaf = new THREE.Mesh(leafGeo, leafMat);
-    leaf.position.set(Math.cos(a) * 0.09, 0.58, Math.sin(a) * 0.09);
-    leaf.rotation.z = -Math.cos(a) * 0.38;
-    leaf.rotation.x = Math.sin(a) * 0.38;
+  const leafGeo = track(new THREE.ConeGeometry(0.11, 0.62, 7));
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const tier = i % 2 === 0 ? 1.05 : 1.24;
+    const leaf = new THREE.Mesh(leafGeo, mats.leaf);
+    leaf.position.set(Math.cos(a) * 0.14, tier, Math.sin(a) * 0.14);
+    leaf.rotation.z = -Math.cos(a) * (0.42 + (i % 2) * 0.14);
+    leaf.rotation.x = Math.sin(a) * (0.42 + (i % 2) * 0.14);
     grp.add(leaf);
   }
 
   if (withBlushFlowers) {
-    const budGeo = track(new THREE.SphereGeometry(0.065, 10, 8));
+    const budGeo = track(new THREE.SphereGeometry(0.055, 8, 8));
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.4;
-      const bud = new THREE.Mesh(budGeo, petalMat);
-      bud.position.set(Math.cos(a) * 0.12, 0.72 + (i % 2) * 0.06, Math.sin(a) * 0.12);
+      const bud = new THREE.Mesh(budGeo, mats.rosePetal);
+      bud.position.set(Math.cos(a) * 0.16, 1.15 + (i % 2) * 0.09, Math.sin(a) * 0.16);
       grp.add(bud);
     }
   }
 
   return grp;
 }
+
+const GALLERY_THEMES = [
+  { title: 'First Meeting', subtitle: 'GALLERY I', accent: '#7a4b57' },
+  { title: 'Our Journeys', subtitle: 'GALLERY II', accent: '#445c4f' },
+  { title: 'Little Moments', subtitle: 'GALLERY III', accent: '#28384e' },
+  { title: 'Our Future', subtitle: 'GALLERY IV', accent: '#4d354d' },
+] as const;
 
 export function buildVideoMuseumScene(
   scene: THREE.Scene,
@@ -196,380 +281,1013 @@ export function buildVideoMuseumScene(
     return item;
   };
 
-  scene.background = new THREE.Color('#f4efe7');
-  scene.fog = new THREE.Fog('#f4efe7', 24, 64);
+  scene.background = new THREE.Color('#f2ede4');
+  scene.fog = new THREE.Fog('#f2ede4', 28, 72);
 
-  // Balanced airy studio lighting (no white washout)
-  const ambient = new THREE.AmbientLight('#fffaf2', 0.34);
+  // Cool-neutral ambient fill + warm architectural directional key light (no washout)
+  const ambient = new THREE.AmbientLight('#f4f6fb', 0.34);
   scene.add(ambient);
 
-  const hemi = new THREE.HemisphereLight('#fffdf9', '#dfd6c8', 0.48);
+  const hemi = new THREE.HemisphereLight('#f2f6fc', '#dcd1c2', 0.5);
   scene.add(hemi);
 
-  const keyLight = new THREE.DirectionalLight('#fff5e4', 0.62);
-  keyLight.position.set(5, 11, 8);
+  const keyLight = new THREE.DirectionalLight('#fff6e8', 0.56);
+  keyLight.position.set(6, 14, 10);
   if (!isSoftwareGl) {
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 48;
-    keyLight.shadow.camera.left = -12;
-    keyLight.shadow.camera.right = 12;
-    keyLight.shadow.camera.top = 18;
-    keyLight.shadow.camera.bottom = -18;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 65;
+    keyLight.shadow.camera.left = -14;
+    keyLight.shadow.camera.right = 14;
+    keyLight.shadow.camera.top = 26;
+    keyLight.shadow.camera.bottom = -26;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
   }
   scene.add(keyLight);
 
-  // Dynamic hall sizing for all Supabase memories (room for 7-arch Flower Tunnel before sanctuary)
-  const bayCount = Math.max(1, Math.ceil(memories.length / 2));
-  const baySpacing = 6.2;
-  const doorZ = 11.4;
-  const startGalleryZ = 5.4;
-  const proposalZ = startGalleryZ - bayCount * baySpacing - 5.2;
-  const backWallZ = proposalZ - 3.6;
-  const hallWidth = 11.6;
-  const wallHeight = 4.6;
-  const totalDepth = doorZ - backWallZ + 12;
-  const centerZ = (doorZ + 7 + backWallZ) / 2;
+  // Shared PBR Material Palette (reused everywhere for 60fps mobile smoothness)
+  const plasterTex = track(createPlasterWallTexture());
+  plasterTex.anisotropy = Math.min(maxAnisotropy, 4);
 
-  // Center of the gallery aisle for Dance Moment (always clear of the Flower Tunnel)
-  const tunnelMaxPreviewZ = proposalZ + 9.4;
-  const danceCenterZ =
-    bayCount === 1
-      ? Math.max(tunnelMaxPreviewZ + 2.5, 8.0)
-      : Math.max(
-          tunnelMaxPreviewZ + 2.6,
-          Math.min(startGalleryZ + 1.8, (startGalleryZ + proposalZ) / 2 + 1.4)
-        );
-  const danceCenter = new THREE.Vector3(0, 0, danceCenterZ);
+  const marbleFloorTex = track(createMuseumFloorTexture());
+  marbleFloorTex.anisotropy = Math.min(maxAnisotropy, 8);
 
-  // Warm intro spill light inside threshold (ramps during intro door opening)
-  const introSpillLight = new THREE.PointLight('#ffdfaa', 0.0, 12, 1.5);
-  introSpillLight.position.set(0, 2.35, doorZ - 1.1);
-  scene.add(introSpillLight);
+  const oakFloorTex = track(createHerringboneOakTexture());
+  oakFloorTex.anisotropy = Math.min(maxAnisotropy, 8);
 
-  // Overhead Dance SpotLight (fades in during Dance Moment)
-  let danceSpotLight: THREE.SpotLight | null = null;
-  if (!isSoftwareGl) {
-    danceSpotLight = new THREE.SpotLight('#ffebd2', 0.0, 9.5, Math.PI * 0.24, 0.88, 1.4);
-    danceSpotLight.position.set(danceCenter.x, wallHeight - 0.25, danceCenter.z);
-    danceSpotLight.target.position.set(danceCenter.x, 0.85, danceCenter.z);
-    scene.add(danceSpotLight);
-    scene.add(danceSpotLight.target);
+  const runnerTex = track(createCarpetRunnerTexture());
+  runnerTex.anisotropy = Math.min(maxAnisotropy, 8);
+
+  const contactTex = track(createContactShadowTexture());
+
+  const mats: MuseumMaterialPalette = {
+    plasterWall: track(
+      new THREE.MeshStandardMaterial({
+        color: '#f8f4ec',
+        map: plasterTex,
+        roughness: 0.9,
+        metalness: 0.0,
+      })
+    ),
+    oak: track(
+      new THREE.MeshStandardMaterial({
+        color: '#b7926a',
+        roughness: 0.58,
+        metalness: 0.04,
+      })
+    ),
+    darkOak: track(
+      new THREE.MeshStandardMaterial({
+        color: '#69452c',
+        roughness: 0.54,
+        metalness: 0.06,
+      })
+    ),
+    marble: track(
+      new THREE.MeshStandardMaterial({
+        color: '#fbf7f4',
+        roughness: 0.28,
+        metalness: 0.04,
+      })
+    ),
+    gold: track(
+      new THREE.MeshStandardMaterial({
+        color: '#c7a45e',
+        roughness: 0.32,
+        metalness: 0.78,
+      })
+    ),
+    linenCushion: track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ece3d5',
+        roughness: 0.84,
+        sheen: 0.4,
+        sheenRoughness: 0.7,
+        sheenColor: new THREE.Color('#fff9f0'),
+      })
+    ),
+    velvetCrimson: track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#6c1e2e',
+        roughness: 0.85,
+        sheen: 0.65,
+        sheenRoughness: 0.55,
+        sheenColor: new THREE.Color('#c25d72'),
+      })
+    ),
+    glassCase: track(
+      new THREE.MeshPhysicalMaterial({
+        color: '#eef6fa',
+        transparent: true,
+        opacity: 0.24,
+        roughness: 0.08,
+        metalness: 0.05,
+        reflectivity: 0.7,
+        depthWrite: false,
+      })
+    ),
+    contactShadow: track(
+      new THREE.MeshBasicMaterial({
+        map: contactTex,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    ),
+    bulbWarm: track(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(1.22, 1.05, 0.78),
+      })
+    ),
+    crystal: track(
+      new THREE.MeshStandardMaterial({
+        color: '#f8fafc',
+        roughness: 0.12,
+        metalness: 0.18,
+      })
+    ),
+    rosePetal: track(
+      new THREE.MeshStandardMaterial({
+        color: '#eaa7b9',
+        roughness: 0.58,
+      })
+    ),
+    leaf: track(
+      new THREE.MeshStandardMaterial({
+        color: '#527c5a',
+        roughness: 0.65,
+      })
+    ),
+  };
+
+  const wainscotingMat = track(
+    new THREE.MeshStandardMaterial({ color: '#ece4d7', roughness: 0.82 })
+  );
+  const ceilingMat = track(
+    new THREE.MeshStandardMaterial({ color: '#f5f0e7', roughness: 0.9 })
+  );
+  const cofferBeamMat = track(
+    new THREE.MeshStandardMaterial({ color: '#ebe2d3', roughness: 0.86 })
+  );
+  const skylightMat = track(
+    new THREE.MeshBasicMaterial({ color: '#f7faff' })
+  );
+  const alabasterMat = track(
+    new THREE.MeshStandardMaterial({ color: '#f4eee4', roughness: 0.78 })
+  );
+  const doorWoodMat = track(
+    new THREE.MeshStandardMaterial({ color: '#704126', roughness: 0.56 })
+  );
+  const trackHousingMat = track(
+    new THREE.MeshStandardMaterial({ color: '#2b2623', roughness: 0.45, metalness: 0.55 })
+  );
+  const whiteMatteMat = track(
+    new THREE.MeshStandardMaterial({ color: '#fbfaf7', roughness: 0.92 })
+  );
+
+  // ============================================================================
+  // 1. FLOORPLAN & GALLERY PARTITIONING (Entrance -> 3–4 Galleries -> Proposal)
+  // ============================================================================
+  const hallWidth = 13.2;
+  const wallThick = 0.36;
+  const innerWallX = hallWidth / 2 - wallThick / 2; // 6.42
+  const galleryWallHeight = 4.6;
+  const proposalCeilingHeight = 6.0;
+  const doorZ = 14.0;
+  const foyerZMin = 8.0;
+  const foyerZMax = doorZ; // 14.0
+  const foyerMidZ = (foyerZMin + foyerZMax) / 2; // 11.0
+  const entranceStartPos = new THREE.Vector3(0, 0, 11.5);
+
+  // 3 galleries for <=6 memories, 4 galleries for >=7 memories
+  const numGalleries = memories.length >= 7 ? 4 : 3;
+  const memorySlices: Array<{ galleryIndex: number; items: MemoryRecord[]; startGlobalIdx: number }> = [];
+  {
+    const total = memories.length;
+    const base = Math.floor(total / numGalleries);
+    const rem = total % numGalleries;
+    let cursor = 0;
+    for (let g = 0; g < numGalleries; g++) {
+      const count = base + (g < rem ? 1 : 0);
+      memorySlices.push({
+        galleryIndex: g,
+        items: memories.slice(cursor, cursor + count),
+        startGlobalIdx: cursor,
+      });
+      cursor += count;
+    }
   }
 
-  // Polished White-and-Pink Marble Floor + Subtle Low-Cost Mirrored Reflection Layer
-  const floorTex = track(createMuseumFloorTexture());
-  floorTex.anisotropy = Math.min(maxAnisotropy, 8);
+  interface GalleryBuildLayout {
+    index: number;
+    title: string;
+    subtitle: string;
+    accentColor: string;
+    zMin: number;
+    zMax: number;
+    zMid: number;
+    length: number;
+    focalSide: -1 | 1;
+    slice: MemoryRecord[];
+    startGlobalIdx: number;
+  }
 
-  const floorMat = track(
+  const galleryLayouts: GalleryBuildLayout[] = [];
+  const galleryZones: GalleryZoneInfo[] = [];
+  let cursorZ = foyerZMin;
+
+  for (let g = 0; g < numGalleries; g++) {
+    const slice = memorySlices[g];
+    const compCount = Math.max(0, slice.items.length - 1);
+    let roomLen = 8.8;
+    if (compCount === 3) roomLen = 10.2;
+    else if (compCount >= 4) roomLen = Math.max(10.2, Math.ceil(compCount / 2) * 3.1 + 3.4);
+
+    const zMax = cursorZ;
+    const zMin = zMax - roomLen;
+    const zMid = (zMin + zMax) / 2;
+    const theme = GALLERY_THEMES[g % GALLERY_THEMES.length];
+
+    galleryLayouts.push({
+      index: g,
+      title: theme.title,
+      subtitle: theme.subtitle,
+      accentColor: theme.accent,
+      zMin,
+      zMax,
+      zMid,
+      length: roomLen,
+      focalSide: g % 2 === 0 ? -1 : 1,
+      slice: slice.items,
+      startGlobalIdx: slice.startGlobalIdx,
+    });
+    galleryZones.push({
+      index: g,
+      title: theme.title,
+      zMin,
+      zMax,
+    });
+    cursorZ = zMin;
+  }
+
+  const galleriesZMax = foyerZMin;
+  const galleriesZMin = cursorZ;
+  const galleriesSpan = galleriesZMax - galleriesZMin;
+
+  // Proposal Hall sits past the final gallery archway, with the 7-arch Flower Tunnel entering it
+  const proposalHallZMax = galleriesZMin;
+  const proposalZ = proposalHallZMax - 9.8; // Tunnel runs [proposalZ + 4.0 .. proposalZ + 9.4]
+  const backWallZ = proposalZ - 4.0;
+  const proposalHallLen = proposalHallZMax - backWallZ;
+  const proposalHallMidZ = (proposalHallZMax + backWallZ) / 2;
+  const daisCenterZ = proposalZ + 0.35;
+  const daisOuterRadius = 2.38;
+  const daisInnerRadius = 1.77;
+  const proposalPosition = new THREE.Vector3(0, 0.065, daisCenterZ);
+
+  const getFloorHeightAt = (x: number, z: number): number => {
+    const d = Math.hypot(x, z - daisCenterZ);
+    if (d <= daisInnerRadius) return 0.065;
+    if (d <= daisOuterRadius) return 0.035;
+    return 0;
+  };
+
+  // Dance Center: clear open spot in the first gallery or center foyer-to-gallery vista
+  const danceGallery = galleryLayouts[0];
+  const danceCenter = new THREE.Vector3(0, 0, foyerMidZ - 0.6);
+  void danceGallery;
+
+  const obstacles: ObstacleBox[] = [];
+  const addObstacle = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+    obstacles.push({ minX, maxX, minZ, maxZ });
+  };
+
+  // ============================================================================
+  // 2. FLOORS (White-Pink Marble in Entrance & Proposal Halls + Herringbone Oak)
+  // ============================================================================
+  const marbleFloorMat = track(
     new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: 0.24,
+      map: marbleFloorTex,
+      roughness: 0.22,
       metalness: 0.06,
-      envMapIntensity: 0.34,
+      envMapIntensity: 0.32,
       transparent: true,
-      opacity: 0.87,
+      opacity: 0.88,
       depthWrite: true,
     })
   );
-  const warmWallMat = track(
-    new THREE.MeshStandardMaterial({ color: '#faf6ef', roughness: 0.88 })
-  );
-  const partitionMat = track(
-    new THREE.MeshStandardMaterial({ color: '#f7f2ea', roughness: 0.85 })
-  );
-  const blushAccentMat = track(
-    new THREE.MeshStandardMaterial({ color: '#f5e4e8', roughness: 0.84 })
-  );
-  const ceilingMat = track(
-    new THREE.MeshStandardMaterial({ color: '#f7f3eb', roughness: 0.9 })
-  );
-  const plinthMat = track(
-    new THREE.MeshStandardMaterial({ color: '#fcfaf5', roughness: 0.72 })
-  );
-  const goldTrimMat = track(
-    new THREE.MeshStandardMaterial({ color: '#c9aa6e', roughness: 0.34, metalness: 0.76 })
-  );
-  const woodFrameMat = track(
-    new THREE.MeshStandardMaterial({ color: '#9c714c', roughness: 0.6 })
-  );
-  const doorWoodMat = track(
-    new THREE.MeshStandardMaterial({ color: '#7a492b', roughness: 0.58 })
-  );
-  const alabasterMat = track(
-    new THREE.MeshStandardMaterial({ color: '#f5f0e7', roughness: 0.78 })
-  );
 
-  const floor = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(hallWidth + 8, totalDepth)),
-    floorMat
+  // Exterior courtyard marble + Entrance Hall floor
+  const porticoLen = 10.0;
+  const foyerFloorLen = foyerZMax - foyerZMin + porticoLen;
+  const foyerFloorMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(hallWidth + 8, foyerFloorLen)),
+    marbleFloorMat
   );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, 0, centerZ);
-  floor.receiveShadow = !isSoftwareGl;
-  floor.renderOrder = 0;
-  scene.add(floor);
+  foyerFloorMesh.rotation.x = -Math.PI / 2;
+  foyerFloorMesh.position.set(0, 0, (foyerZMin + foyerZMax + porticoLen) / 2);
+  foyerFloorMesh.receiveShadow = !isSoftwareGl;
+  scene.add(foyerFloorMesh);
 
-  // Faint planar reflection proxies placed under y=0 (blended softly at ~13% through marble)
+  // Proposal Hall polished white-pink marble floor
+  const propFloorMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(hallWidth, proposalHallLen)),
+    marbleFloorMat
+  );
+  propFloorMesh.rotation.x = -Math.PI / 2;
+  propFloorMesh.position.set(0, 0, proposalHallMidZ);
+  propFloorMesh.receiveShadow = !isSoftwareGl;
+  scene.add(propFloorMesh);
+
+  // Galleries herringbone light oak floor (opaque so zero z-fighting with reflections)
+  oakFloorTex.repeat.set(5, Math.max(4, Math.round(galleriesSpan / 2.2)));
+  const oakFloorMat = track(
+    new THREE.MeshStandardMaterial({
+      map: oakFloorTex,
+      roughness: 0.44,
+      metalness: 0.04,
+      envMapIntensity: 0.22,
+    })
+  );
+  const galleryFloorMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(hallWidth, galleriesSpan)),
+    oakFloorMat
+  );
+  galleryFloorMesh.rotation.x = -Math.PI / 2;
+  galleryFloorMesh.position.set(0, 0.004, (galleriesZMin + galleriesZMax) / 2);
+  galleryFloorMesh.receiveShadow = !isSoftwareGl;
+  scene.add(galleryFloorMesh);
+
+  // Claret & gold museum runner carpet along the central walking path
+  const runnerStartZ = doorZ - 0.35;
+  const runnerEndZ = proposalZ + 4.1;
+  const runnerLen = runnerStartZ - runnerEndZ;
+  runnerTex.repeat.set(1, Math.max(4, Math.round(runnerLen / 1.8)));
+  const runnerMat = track(
+    new THREE.MeshStandardMaterial({
+      map: runnerTex,
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const runnerMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(2.15, runnerLen)),
+    runnerMat
+  );
+  runnerMesh.rotation.x = -Math.PI / 2;
+  runnerMesh.position.set(0, 0.011, (runnerStartZ + runnerEndZ) / 2);
+  runnerMesh.receiveShadow = !isSoftwareGl;
+  scene.add(runnerMesh);
+
+  // Subtle planar floor reflection proxies under Entrance & Proposal Halls (y < 0)
   const reflectionGroup = new THREE.Group();
   scene.add(reflectionGroup);
   const mirrorGoldMat = track(
     new THREE.MeshBasicMaterial({ color: '#b5945c', side: THREE.DoubleSide })
   );
-  const mirrorWoodMat = track(
-    new THREE.MeshBasicMaterial({ color: '#876040', side: THREE.DoubleSide })
-  );
   const mirrorCeilingLights: THREE.Vector3[] = [];
 
-  const insideLen = doorZ - backWallZ;
-  const insideCenterZ = (doorZ + backWallZ) / 2;
-
-  // Bright, airy warm-white perimeter walls + gold skirting & crown trims
-  const secretDoorZ = Math.min(doorZ - 2.8, startGalleryZ + 2.8);
+  // ============================================================================
+  // 3. PERIMETER WALLS, CROWN MOLDING, WAINSCOTING & SECRET GOLDEN DOOR
+  // ============================================================================
+  const secretDoorZ = 10.35;
   const doorHalfGap = 1.05;
   const secretGapMin = secretDoorZ - doorHalfGap;
   const secretGapMax = secretDoorZ + doorHalfGap;
 
-  const leftWall = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.35, wallHeight, insideLen)),
-    warmWallMat
-  );
-  leftWall.position.set(-hallWidth / 2, wallHeight / 2, insideCenterZ);
-  scene.add(leftWall);
+  // Left (West) perimeter wall: foyer + galleries (galleryWallHeight) + sanctuary (proposalCeilingHeight)
+  const nonPropLen = doorZ - proposalHallZMax;
+  const nonPropMidZ = (doorZ + proposalHallZMax) / 2;
 
-  // Split right wall around the Golden Secret Door opening
-  const rightSegBackLen = Math.max(0.5, secretGapMin - backWallZ);
-  const rightWallBack = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.35, wallHeight, rightSegBackLen)),
-    warmWallMat
+  const leftWallMain = new THREE.Mesh(
+    track(new THREE.BoxGeometry(wallThick, galleryWallHeight, nonPropLen)),
+    mats.plasterWall
   );
-  rightWallBack.position.set(hallWidth / 2, wallHeight / 2, (backWallZ + secretGapMin) / 2);
+  leftWallMain.position.set(-hallWidth / 2, galleryWallHeight / 2, nonPropMidZ);
+  leftWallMain.receiveShadow = !isSoftwareGl;
+  scene.add(leftWallMain);
+
+  // Split right (East) perimeter wall around Secret Golden Door at z = 10.35
+  const rightBackLen = Math.max(0.5, secretGapMin - proposalHallZMax);
+  const rightWallBack = new THREE.Mesh(
+    track(new THREE.BoxGeometry(wallThick, galleryWallHeight, rightBackLen)),
+    mats.plasterWall
+  );
+  rightWallBack.position.set(
+    hallWidth / 2,
+    galleryWallHeight / 2,
+    (proposalHallZMax + secretGapMin) / 2
+  );
+  rightWallBack.receiveShadow = !isSoftwareGl;
   scene.add(rightWallBack);
 
-  const rightSegFrontLen = Math.max(0.5, doorZ - secretGapMax);
+  const rightFrontLen = Math.max(0.5, doorZ - secretGapMax);
   const rightWallFront = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.35, wallHeight, rightSegFrontLen)),
-    warmWallMat
+    track(new THREE.BoxGeometry(wallThick, galleryWallHeight, rightFrontLen)),
+    mats.plasterWall
   );
-  rightWallFront.position.set(hallWidth / 2, wallHeight / 2, (secretGapMax + doorZ) / 2);
+  rightWallFront.position.set(
+    hallWidth / 2,
+    galleryWallHeight / 2,
+    (secretGapMax + doorZ) / 2
+  );
+  rightWallFront.receiveShadow = !isSoftwareGl;
   scene.add(rightWallFront);
 
   const secretDoorLintel = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.35, wallHeight - 3.05, doorHalfGap * 2)),
-    warmWallMat
+    track(new THREE.BoxGeometry(wallThick, galleryWallHeight - 3.08, doorHalfGap * 2)),
+    mats.plasterWall
   );
-  secretDoorLintel.position.set(hallWidth / 2, 3.05 + (wallHeight - 3.05) / 2, secretDoorZ);
+  secretDoorLintel.position.set(
+    hallWidth / 2,
+    3.08 + (galleryWallHeight - 3.08) / 2,
+    secretDoorZ
+  );
   scene.add(secretDoorLintel);
 
-  const backWall = new THREE.Mesh(
-    track(new THREE.BoxGeometry(hallWidth + 0.4, wallHeight, 0.4)),
-    warmWallMat
-  );
-  backWall.position.set(0, wallHeight / 2, backWallZ);
-  scene.add(backWall);
-
-  // Soft gold skirting boards & upper wall trims
-  const leftSkirt = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.05, 0.16, insideLen)),
-    goldTrimMat
-  );
-  leftSkirt.position.set(-hallWidth / 2 + 0.19, 0.08, insideCenterZ);
-  scene.add(leftSkirt);
-
-  const leftRail = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.05, 0.06, insideLen)),
-    goldTrimMat
-  );
-  leftRail.position.set(-hallWidth / 2 + 0.19, 3.65, insideCenterZ);
-  scene.add(leftRail);
-
-  const rightRail = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.05, 0.06, insideLen)),
-    goldTrimMat
-  );
-  rightRail.position.set(hallWidth / 2 - 0.19, 3.65, insideCenterZ);
-  scene.add(rightRail);
-
-  const rightSkirtBack = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.05, 0.16, rightSegBackLen)),
-    goldTrimMat
-  );
-  rightSkirtBack.position.set(hallWidth / 2 - 0.19, 0.08, (backWallZ + secretGapMin) / 2);
-  scene.add(rightSkirtBack);
-
-  const rightSkirtFront = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.05, 0.16, rightSegFrontLen)),
-    goldTrimMat
-  );
-  rightSkirtFront.position.set(hallWidth / 2 - 0.19, 0.08, (secretGapMax + doorZ) / 2);
-  scene.add(rightSkirtFront);
-
-  // Back wall blush accent panel
-  const backBlush = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(7.2, 3.6)),
-    blushAccentMat
-  );
-  backBlush.position.set(0, 2.05, backWallZ + 0.22);
-  scene.add(backBlush);
-
-  // Per-room ceiling panels so each room can independently switch to Star Ceiling
-  const roomRanges: Record<RoomId, { zMin: number; zMax: number }> = {
-    foyer: { zMin: startGalleryZ + 2.4, zMax: doorZ },
-    gallery: { zMin: proposalZ + 3.4, zMax: startGalleryZ + 2.4 },
-    sanctuary: { zMin: backWallZ, zMax: proposalZ + 3.4 },
-  };
-  const roomCeilingMeshes = new Map<RoomId, THREE.Mesh>();
-  (['foyer', 'gallery', 'sanctuary'] as RoomId[]).forEach((rid) => {
-    const r = roomRanges[rid];
-    const len = Math.max(1, r.zMax - r.zMin);
-    const mid = (r.zMin + r.zMax) / 2;
-    const cMesh = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(hallWidth, len)),
-      ceilingMat
+  // Proposal Hall taller perimeter walls (6.0m high!)
+  [-1, 1].forEach((side) => {
+    const pSideWall = new THREE.Mesh(
+      track(new THREE.BoxGeometry(wallThick, proposalCeilingHeight, proposalHallLen)),
+      mats.plasterWall
     );
-    cMesh.rotation.x = Math.PI / 2;
-    cMesh.position.set(0, wallHeight, mid);
-    scene.add(cMesh);
-    roomCeilingMeshes.set(rid, cMesh);
+    pSideWall.position.set(
+      (side * hallWidth) / 2,
+      proposalCeilingHeight / 2,
+      proposalHallMidZ
+    );
+    pSideWall.receiveShadow = !isSoftwareGl;
+    scene.add(pSideWall);
   });
 
-  // Subtle warm ceiling point lights & arched side windows with soft light rays
-  const windowGlassMat = track(
-    new THREE.MeshBasicMaterial({ color: '#fff9ed' })
+  const backWall = new THREE.Mesh(
+    track(new THREE.BoxGeometry(hallWidth + 0.4, proposalCeilingHeight, 0.42)),
+    mats.plasterWall
   );
-  const rayMat = track(
-    new THREE.MeshBasicMaterial({
-      color: '#fff4da',
-      transparent: true,
-      opacity: 0.065,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
+  backWall.position.set(0, proposalCeilingHeight / 2, backWallZ);
+  backWall.receiveShadow = !isSoftwareGl;
+  scene.add(backWall);
 
-  for (let z = doorZ - 3.6; z > backWallZ + 2.2; z -= 5.8) {
-    const pLight = new THREE.PointLight('#ffe8cb', 0.72, 13, 1.8);
-    pLight.position.set(0, wallHeight - 0.5, z);
-    scene.add(pLight);
-    mirrorCeilingLights.push(new THREE.Vector3(0, wallHeight - 0.5, z));
+  // Architectural trim helper (offsets >= 0.025 from innerWallX to prevent z-fighting)
+  const addWallTrimSpan = (
+    xSign: -1 | 1,
+    zStart: number,
+    zEnd: number,
+    ceilingH: number,
+    skipWainscot = false
+  ) => {
+    const span = Math.max(0.2, Math.abs(zEnd - zStart));
+    const mid = (zStart + zEnd) / 2;
+    const faceX = xSign * innerWallX;
+    const dirIn = -xSign;
 
-    [-1, 1].forEach((side) => {
-      if (side === 1 && Math.abs(z - secretDoorZ) < 2.2) return;
-      const wx = side * (hallWidth / 2 - 0.19);
-      const winFrame = new THREE.Mesh(
-        track(new THREE.BoxGeometry(0.06, 2.0, 1.15)),
-        goldTrimMat
-      );
-      winFrame.position.set(wx, 2.35, z);
-      scene.add(winFrame);
-
-      const pane = new THREE.Mesh(
-        track(new THREE.PlaneGeometry(1.02, 1.86)),
-        windowGlassMat
-      );
-      pane.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
-      pane.position.set(wx - side * 0.04, 2.35, z);
-      scene.add(pane);
-
-      const ray = new THREE.Mesh(track(new THREE.PlaneGeometry(1.1, 3.4)), rayMat);
-      ray.position.set(wx - side * 1.1, 1.45, z);
-      ray.rotation.z = side * 0.58;
-      ray.rotation.y = Math.PI / 2;
-      scene.add(ray);
-    });
-  }
-
-  // Fairy lights draped softly along the ceiling
-  const fairyBulbPositions: THREE.Vector3[] = [];
-  const wireMat = track(
-    new THREE.MeshStandardMaterial({ color: '#cbb999', roughness: 0.7 })
-  );
-  for (let z = doorZ - 2.0; z > backWallZ + 2.0; z -= 4.0) {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-4.5, wallHeight - 0.12, z),
-      new THREE.Vector3(-2.2, wallHeight - 0.42, z - 0.2),
-      new THREE.Vector3(0, wallHeight - 0.52, z),
-      new THREE.Vector3(2.2, wallHeight - 0.42, z + 0.2),
-      new THREE.Vector3(4.5, wallHeight - 0.12, z),
-    ]);
-    const wire = new THREE.Mesh(
-      track(new THREE.TubeGeometry(curve, 16, 0.008, 6, false)),
-      wireMat
+    // Slim gold skirting board
+    const skirt = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.05, 0.14, span)),
+      mats.gold
     );
-    scene.add(wire);
+    skirt.position.set(faceX + dirIn * 0.026, 0.07, mid);
+    scene.add(skirt);
 
-    for (let b = 0; b <= 8; b++) {
-      fairyBulbPositions.push(curve.getPoint(b / 8));
+    // Wainscoting lower dado band + chair rail
+    if (!skipWainscot) {
+      const dado = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.036, 0.72, span)),
+        wainscotingMat
+      );
+      dado.position.set(faceX + dirIn * 0.018, 0.5, mid);
+      scene.add(dado);
+
+      const chairRail = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.055, 0.055, span)),
+        mats.gold
+      );
+      chairRail.position.set(faceX + dirIn * 0.028, 0.87, mid);
+      scene.add(chairRail);
+    }
+
+    // Crown molding cornice at ceiling junction
+    const crown = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.16, 0.18, span)),
+      mats.plasterWall
+    );
+    crown.position.set(faceX + dirIn * 0.08, ceilingH - 0.09, mid);
+    scene.add(crown);
+
+    const crownGold = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.05, 0.045, span)),
+      mats.gold
+    );
+    crownGold.position.set(faceX + dirIn * 0.032, ceilingH - 0.2, mid);
+    scene.add(crownGold);
+  };
+
+  addWallTrimSpan(-1, proposalHallZMax, doorZ, galleryWallHeight);
+  addWallTrimSpan(1, proposalHallZMax, secretGapMin, galleryWallHeight);
+  addWallTrimSpan(1, secretGapMax, doorZ, galleryWallHeight);
+  addWallTrimSpan(-1, backWallZ + 0.2, proposalHallZMax, proposalCeilingHeight);
+  addWallTrimSpan(1, backWallZ + 0.2, proposalHallZMax, proposalCeilingHeight);
+
+  // Proposal Hall back wall crown + dado + deep plum-navy accent niche behind velvet drapes
+  const backCrown = new THREE.Mesh(
+    track(new THREE.BoxGeometry(hallWidth, 0.22, 0.18)),
+    mats.plasterWall
+  );
+  backCrown.position.set(0, proposalCeilingHeight - 0.11, backWallZ + 0.28);
+  scene.add(backCrown);
+
+  const backSkirt = new THREE.Mesh(
+    track(new THREE.BoxGeometry(hallWidth, 0.16, 0.06)),
+    mats.gold
+  );
+  backSkirt.position.set(0, 0.08, backWallZ + 0.24);
+  scene.add(backSkirt);
+
+  const propAccentMat = track(
+    new THREE.MeshStandardMaterial({ color: '#3b2434', roughness: 0.84 })
+  );
+  const propBackAccent = new THREE.Mesh(
+    track(new THREE.BoxGeometry(8.2, proposalCeilingHeight - 0.5, 0.05)),
+    propAccentMat
+  );
+  propBackAccent.position.set(0, (proposalCeilingHeight - 0.5) / 2 + 0.16, backWallZ + 0.24);
+  scene.add(propBackAccent);
+
+  // Instanced recessed wainscoting frame moldings along walls for classical texture without draw-call bloat
+  const wainscotBoxes: Array<{ x: number; z: number }> = [];
+  for (let z = doorZ - 1.2; z >= backWallZ + 1.4; z -= 2.2) {
+    if (z <= foyerZMax && z >= foyerZMin) {
+      wainscotBoxes.push({ x: -(innerWallX - 0.044), z });
+      if (Math.abs(z - secretDoorZ) > 1.55) {
+        wainscotBoxes.push({ x: innerWallX - 0.044, z });
+      }
+    } else {
+      wainscotBoxes.push({ x: -(innerWallX - 0.044), z });
+      wainscotBoxes.push({ x: innerWallX - 0.044, z });
     }
   }
-
-  if (fairyBulbPositions.length > 0) {
-    const bulbGeo = track(new THREE.SphereGeometry(0.032, 8, 8));
-    const bulbMat = track(
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.25, 0.85) })
+  if (wainscotBoxes.length > 0) {
+    const panelFrameGeo = track(new THREE.BoxGeometry(0.025, 0.46, 1.38));
+    const panelInst = new THREE.InstancedMesh(
+      panelFrameGeo,
+      mats.gold,
+      wainscotBoxes.length
     );
-    const bulbInst = new THREE.InstancedMesh(bulbGeo, bulbMat, fairyBulbPositions.length);
     const dummy = new THREE.Object3D();
-    fairyBulbPositions.forEach((pt, idx) => {
-      dummy.position.copy(pt);
+    wainscotBoxes.forEach((p, idx) => {
+      dummy.position.set(p.x, 0.5, p.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
       dummy.updateMatrix();
-      bulbInst.setMatrixAt(idx, dummy.matrix);
+      panelInst.setMatrixAt(idx, dummy.matrix);
     });
-    bulbInst.instanceMatrix.needsUpdate = true;
-    bulbInst.computeBoundingSphere();
-    scene.add(bulbInst);
+    panelInst.instanceMatrix.needsUpdate = true;
+    panelInst.computeBoundingSphere();
+    scene.add(panelInst);
   }
 
-  // Potted plants & blush flower vases in foyer corners
-  const foyerPlantPositions: Array<[number, number, boolean]> = [
-    [-4.7, doorZ - 1.4, true],
-    [4.7, doorZ - 1.4, true],
-    [-4.7, proposalZ + 1.4, false],
-    [4.7, proposalZ + 1.4, false],
-  ];
-  foyerPlantPositions.forEach(([px, pz, flowers]) => {
-    const p = buildPottedPlant(flowers, track);
-    p.position.set(px, 0, pz);
+  // ============================================================================
+  // 4. ARCHWAY PARTITION WALLS + GALLERY TITLE SIGNAGE
+  // ============================================================================
+  const archHalfWidth = 2.5; // 5.0-unit wide archway (>= 2 units requirement)
+  const archHeight = 3.62;
+  const wingWidth = innerWallX - archHalfWidth; // 3.92
+  const wingCenterX = archHalfWidth + wingWidth / 2; // 4.46
+
+  const buildArchwayPartition = (
+    zPos: number,
+    ceilingH: number,
+    galleryTitle?: { title: string; subtitle: string }
+  ) => {
+    const partDepth = 0.44;
+    const partGroup = new THREE.Group();
+    partGroup.position.set(0, 0, zPos);
+
+    [-1, 1].forEach((side) => {
+      const wing = new THREE.Mesh(
+        track(new THREE.BoxGeometry(wingWidth, ceilingH, partDepth)),
+        mats.plasterWall
+      );
+      wing.position.set(side * wingCenterX, ceilingH / 2, 0);
+      wing.castShadow = !isSoftwareGl;
+      wing.receiveShadow = !isSoftwareGl;
+      partGroup.add(wing);
+
+      // Gold skirting & chair rail on both faces of wing wall
+      const wSkirt = new THREE.Mesh(
+        track(new THREE.BoxGeometry(wingWidth, 0.14, partDepth + 0.05)),
+        mats.gold
+      );
+      wSkirt.position.set(side * wingCenterX, 0.07, 0);
+      partGroup.add(wSkirt);
+
+      const wDado = new THREE.Mesh(
+        track(new THREE.BoxGeometry(wingWidth - 0.1, 0.72, partDepth + 0.035)),
+        wainscotingMat
+      );
+      wDado.position.set(side * wingCenterX, 0.5, 0);
+      partGroup.add(wDado);
+
+      // Fluted doorway pilaster & brass base/capital
+      const pilaster = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.28, archHeight, partDepth + 0.14)),
+        alabasterMat
+      );
+      pilaster.position.set(side * (archHalfWidth + 0.14), archHeight / 2, 0);
+      pilaster.castShadow = !isSoftwareGl;
+      partGroup.add(pilaster);
+
+      const cap = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.38, 0.14, partDepth + 0.22)),
+        mats.gold
+      );
+      cap.position.set(side * (archHalfWidth + 0.14), archHeight - 0.07, 0);
+      partGroup.add(cap);
+
+      const plinth = new THREE.Mesh(
+        track(new THREE.BoxGeometry(0.36, 0.18, partDepth + 0.2)),
+        mats.gold
+      );
+      plinth.position.set(side * (archHalfWidth + 0.14), 0.09, 0);
+      partGroup.add(plinth);
+    });
+
+    // Archway lintel spandrel
+    const lintelH = ceilingH - archHeight;
+    if (lintelH > 0.05) {
+      const lintel = new THREE.Mesh(
+        track(new THREE.BoxGeometry(archHalfWidth * 2 + 0.56, lintelH, partDepth)),
+        mats.plasterWall
+      );
+      lintel.position.set(0, archHeight + lintelH / 2, 0);
+      partGroup.add(lintel);
+    }
+
+    // Gold architrave beam above opening
+    const archBeam = new THREE.Mesh(
+      track(new THREE.BoxGeometry(archHalfWidth * 2 + 0.64, 0.12, partDepth + 0.16)),
+      mats.gold
+    );
+    archBeam.position.set(0, archHeight + 0.04, 0);
+    partGroup.add(archBeam);
+
+    // Elegant serif Gallery Title plaque mounted right over the entrance archway
+    if (galleryTitle) {
+      const titleTex = track(
+        createGalleryTitleTexture(galleryTitle.title, galleryTitle.subtitle)
+      );
+      titleTex.anisotropy = Math.min(maxAnisotropy, 8);
+      const titlePlaque = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(2.85, 0.7)),
+        track(new THREE.MeshBasicMaterial({ map: titleTex, transparent: true }))
+      );
+      titlePlaque.position.set(0, archHeight + 0.54, partDepth / 2 + 0.035);
+      partGroup.add(titlePlaque);
+    }
+
+    scene.add(partGroup);
+
+    // Register partition wing walls as smooth collision obstacles (leaving wide 5m arch open)
+    addObstacle(-(hallWidth / 2), -(archHalfWidth - 0.35), zPos - 0.45, zPos + 0.45);
+    addObstacle(archHalfWidth - 0.35, hallWidth / 2, zPos - 0.45, zPos + 0.45);
+  };
+
+  // Entrance -> Gallery 0 archway, Gallery i -> Gallery i+1 archways, Final Gallery -> Proposal Hall archway
+  galleryLayouts.forEach((gl) => {
+    buildArchwayPartition(gl.zMax, galleryWallHeight, {
+      title: gl.title,
+      subtitle: gl.subtitle,
+    });
+  });
+
+  // Grand archway into Proposal Hall (steps up from 4.6m to 6.0m inside!)
+  buildArchwayPartition(proposalHallZMax, proposalCeilingHeight, {
+    title: 'Proposal Hall',
+    subtitle: 'SANCTUARY',
+  });
+
+  // ============================================================================
+  // 5. CEILINGS (Coffered Panels + Gallery Skylight Strips + Star Ceiling Support)
+  // ============================================================================
+  const roomRanges: Record<RoomId, { zMin: number; zMax: number }> = {
+    foyer: { zMin: foyerZMin, zMax: foyerZMax },
+    gallery: { zMin: galleriesZMin, zMax: galleriesZMax },
+    sanctuary: { zMin: backWallZ, zMax: proposalHallZMax },
+  };
+  const roomCeilingGroups = new Map<RoomId, THREE.Group>();
+
+  // Foyer Ceiling + Entrance Statement Chandelier #1
+  const foyerCeilGrp = new THREE.Group();
+  const foyerCeilingPlane = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(hallWidth, foyerZMax - foyerZMin)),
+    ceilingMat
+  );
+  foyerCeilingPlane.rotation.x = Math.PI / 2;
+  foyerCeilingPlane.position.set(0, galleryWallHeight, foyerMidZ);
+  foyerCeilGrp.add(foyerCeilingPlane);
+
+  const foyerCofferTrim = new THREE.Mesh(
+    track(new THREE.BoxGeometry(6.8, 0.1, 4.2)),
+    cofferBeamMat
+  );
+  foyerCofferTrim.position.set(0, galleryWallHeight - 0.05, foyerMidZ);
+  foyerCeilGrp.add(foyerCofferTrim);
+
+  const entranceChandelier = buildStatementChandelier(0.95, mats, track);
+  entranceChandelier.position.set(0, galleryWallHeight, foyerMidZ);
+  foyerCeilGrp.add(entranceChandelier);
+  scene.add(foyerCeilGrp);
+  roomCeilingGroups.set('foyer', foyerCeilGrp);
+
+  // Galleries Ceiling (Coffered Beams + Skylight Daylight Strips)
+  const galleryCeilGrp = new THREE.Group();
+  const galleryCeilingBase = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(hallWidth, galleriesSpan)),
+    ceilingMat
+  );
+  galleryCeilingBase.rotation.x = Math.PI / 2;
+  galleryCeilingBase.position.set(0, galleryWallHeight, (galleriesZMin + galleriesZMax) / 2);
+  galleryCeilGrp.add(galleryCeilingBase);
+
+  const sunbeamDustAnchors: Array<{ x: number; z: number; spanZ: number }> = [];
+  const trackRailGeo = track(new THREE.BoxGeometry(0.06, 0.04, 1));
+  galleryLayouts.forEach((gl) => {
+    const skyLen = gl.length * 0.58;
+    const skyW = 2.6;
+
+    // Gold recessed skylight coffer frame
+    const skyFrame = new THREE.Mesh(
+      track(new THREE.BoxGeometry(skyW + 0.24, 0.09, skyLen + 0.24)),
+      mats.gold
+    );
+    skyFrame.position.set(0, galleryWallHeight - 0.045, gl.zMid);
+    galleryCeilGrp.add(skyFrame);
+
+    // Crisp daylight skylight diffuser strip
+    const skyStrip = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(skyW, skyLen)),
+      skylightMat
+    );
+    skyStrip.rotation.x = Math.PI / 2;
+    skyStrip.position.set(0, galleryWallHeight - 0.095, gl.zMid);
+    galleryCeilGrp.add(skyStrip);
+
+    // Cross coffer beams bracketing each skylight
+    [-skyLen / 2 - 0.55, skyLen / 2 + 0.55].forEach((dz) => {
+      const beam = new THREE.Mesh(
+        track(new THREE.BoxGeometry(hallWidth - 0.4, 0.16, 0.28)),
+        cofferBeamMat
+      );
+      beam.position.set(0, galleryWallHeight - 0.08, gl.zMid + dz);
+      galleryCeilGrp.add(beam);
+    });
+
+    // Twin parallel track lighting rails along each gallery wall
+    [-4.35, 4.35].forEach((tx) => {
+      const rail = new THREE.Mesh(trackRailGeo, trackHousingMat);
+      rail.scale.set(1, 1, gl.length - 1.2);
+      rail.position.set(tx, galleryWallHeight - 0.34, gl.zMid);
+      galleryCeilGrp.add(rail);
+    });
+
+    // Warm gallery fill light (1 lightweight PointLight per gallery)
+    const gLight = new THREE.PointLight('#fff1dc', 0.62, 14, 1.7);
+    gLight.position.set(0, galleryWallHeight - 0.55, gl.zMid);
+    scene.add(gLight);
+    mirrorCeilingLights.push(new THREE.Vector3(0, galleryWallHeight - 0.55, gl.zMid));
+
+    sunbeamDustAnchors.push({ x: 0, z: gl.zMid, spanZ: skyLen });
+  });
+  scene.add(galleryCeilGrp);
+  roomCeilingGroups.set('gallery', galleryCeilGrp);
+
+  // Proposal Hall Grand Ceiling (6.0m high) + Skylight Medallion + Statement Chandelier #2
+  const sanctCeilGrp = new THREE.Group();
+  const sanctCeilingPlane = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(hallWidth, proposalHallLen)),
+    ceilingMat
+  );
+  sanctCeilingPlane.rotation.x = Math.PI / 2;
+  sanctCeilingPlane.position.set(0, proposalCeilingHeight, proposalHallMidZ);
+  sanctCeilGrp.add(sanctCeilingPlane);
+
+  const cofferRing = new THREE.Mesh(
+    track(new THREE.TorusGeometry(2.65, 0.09, 10, 40)),
+    mats.gold
+  );
+  cofferRing.rotation.x = Math.PI / 2;
+  cofferRing.position.set(0, proposalCeilingHeight - 0.06, daisCenterZ);
+  sanctCeilGrp.add(cofferRing);
+
+  const proposalChandelier = buildStatementChandelier(1.18, mats, track);
+  proposalChandelier.position.set(0, proposalCeilingHeight, daisCenterZ);
+  sanctCeilGrp.add(proposalChandelier);
+  scene.add(sanctCeilGrp);
+  roomCeilingGroups.set('sanctuary', sanctCeilGrp);
+
+  // Entrance & Proposal warm point lights
+  const foyerLight = new THREE.PointLight('#ffebd2', 0.72, 13, 1.7);
+  foyerLight.position.set(0, galleryWallHeight - 0.75, foyerMidZ);
+  scene.add(foyerLight);
+  mirrorCeilingLights.push(new THREE.Vector3(0, galleryWallHeight - 0.75, foyerMidZ));
+
+  const proposalMainLight = new THREE.PointLight('#ffead2', 0.78, 15, 1.6);
+  proposalMainLight.position.set(0, proposalCeilingHeight - 1.25, daisCenterZ);
+  scene.add(proposalMainLight);
+  mirrorCeilingLights.push(new THREE.Vector3(0, proposalCeilingHeight - 1.25, daisCenterZ));
+
+  // ============================================================================
+  // 6. MUSEUM FURNITURE, PROPS & ARCHITECTURAL DETAILS
+  // ============================================================================
+  // Entrance Hall: Reception Desk + Guest Book + "{YourName} & {PartnerName}" Brass Nameplate
+  const receptionDesk = buildReceptionDesk(mats, maxAnisotropy, track, !isSoftwareGl);
+  receptionDesk.position.set(-4.05, 0, foyerMidZ + 0.55);
+  receptionDesk.rotation.y = 0.24;
+  scene.add(receptionDesk);
+  addObstacle(-5.45, -2.55, foyerMidZ - 0.35, foyerMidZ + 1.45);
+
+  // Brass Couple Nameplate mounted cleanly on the left entrance pier facing incoming visitors
+  let nameplateCanvas = document.createElement('canvas');
+  void nameplateCanvas;
+  let nameplateTex = track(createBrassNameplateTexture('Partner 1', 'Partner 2'));
+  nameplateTex.anisotropy = Math.min(maxAnisotropy, 8);
+  const nameplateMat = track(new THREE.MeshBasicMaterial({ map: nameplateTex }));
+  const nameplateBack = new THREE.Mesh(
+    track(new THREE.BoxGeometry(2.15, 0.68, 0.06)),
+    mats.gold
+  );
+  nameplateBack.position.set(-4.46, 1.72, foyerZMin + 0.27);
+  scene.add(nameplateBack);
+
+  const nameplateFace = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(2.02, 0.58)),
+    nameplateMat
+  );
+  nameplateFace.position.set(-4.46, 1.72, foyerZMin + 0.31);
+  scene.add(nameplateFace);
+
+  // Entrance Hall Marble Plinth with Flower Vase (balancing right side away from Secret Door at z=10.35)
+  const foyerPlinth = buildMarblePlinthWithSculpture('vase', mats, track, !isSoftwareGl);
+  foyerPlinth.position.set(4.35, 0, foyerZMax - 1.25);
+  scene.add(foyerPlinth);
+  addObstacle(3.85, 4.85, foyerZMax - 1.75, foyerZMax - 0.75);
+
+  // Tall potted plants in Entrance Hall corners
+  [
+    [-5.55, foyerZMax - 0.95, true],
+    [5.55, foyerZMax - 0.95, true],
+    [-5.55, foyerZMin + 0.95, false],
+  ].forEach(([px, pz, flowers]) => {
+    const p = buildTallPottedPlant(Boolean(flowers), mats, track, !isSoftwareGl);
+    p.position.set(Number(px), 0, Number(pz));
     scene.add(p);
   });
 
-  // Classical Alabaster Museum Entrance Facade
+  // Galleries: Cushioned Center Bench + Marble Plinths + Glass Display Cases + Velvet Stanchions + Plants
+  const ropeSpans: Array<[THREE.Vector3, THREE.Vector3]> = [];
+  const sculptureCycle: Array<'vase' | 'heart' | 'rings'> = ['heart', 'vase', 'rings', 'vase'];
+
+  galleryLayouts.forEach((gl, gIdx) => {
+    // Long cushioned bench in center of each gallery (oriented along Z for generous side aisles)
+    const bench = buildCushionedBench(2.15, mats, track, !isSoftwareGl);
+    bench.position.set(0, 0, gl.zMid);
+    bench.rotation.y = Math.PI / 2;
+    scene.add(bench);
+    addObstacle(-0.55, 0.55, gl.zMid - 1.25, gl.zMid + 1.25);
+
+    // Marble plinth near entrance corner of gallery
+    const plinth = buildMarblePlinthWithSculpture(
+      sculptureCycle[gIdx % sculptureCycle.length],
+      mats,
+      track,
+      !isSoftwareGl
+    );
+    const plinthX = gl.focalSide * 3.85;
+    const plinthZ = gl.zMax - 1.15;
+    plinth.position.set(plinthX, 0, plinthZ);
+    scene.add(plinth);
+    addObstacle(plinthX - 0.48, plinthX + 0.48, plinthZ - 0.48, plinthZ + 0.48);
+
+    // Glass display case (vitrine) for love letter / keepsakes in galleries
+    if (gIdx === 0 || gIdx === 2 || gIdx === 3) {
+      const vitrine = buildGlassDisplayCase(
+        gIdx === 0 ? 'letter' : 'keepsake',
+        mats,
+        track,
+        !isSoftwareGl
+      );
+      const vitX = -gl.focalSide * 3.85;
+      const vitZ = gl.zMin + 1.25;
+      vitrine.position.set(vitX, 0, vitZ);
+      scene.add(vitrine);
+      addObstacle(vitX - 0.52, vitX + 0.52, vitZ - 0.48, vitZ + 0.48);
+    }
+
+    // Velvet rope stanchions framing the Hero focal wall cleanly
+    const stX = gl.focalSide * (innerWallX - 1.18);
+    const p1 = new THREE.Vector3(stX, 0, gl.zMid + 1.58);
+    const p2 = new THREE.Vector3(stX, 0, gl.zMid);
+    const p3 = new THREE.Vector3(stX, 0, gl.zMid - 1.58);
+    ropeSpans.push([p1, p2], [p2, p3]);
+    addObstacle(stX - 0.25, stX + 0.25, gl.zMid - 1.72, gl.zMid + 1.72);
+
+    // Tall corner potted plants
+    const plantA = buildTallPottedPlant(gIdx % 2 === 0, mats, track, !isSoftwareGl);
+    plantA.position.set(-5.55, 0, gl.zMax - 0.95);
+    scene.add(plantA);
+
+    const plantB = buildTallPottedPlant(gIdx % 2 === 1, mats, track, !isSoftwareGl);
+    plantB.position.set(5.55, 0, gl.zMin + 0.95);
+    scene.add(plantB);
+  });
+
+  if (ropeSpans.length > 0) {
+    const stanchionGroup = buildVelvetStanchions(ropeSpans, mats, track);
+    scene.add(stanchionGroup);
+  }
+
+  // Proposal Hall: Circular Marble Dais, Curved Velvet Drapes, Front Cushioned Bench, Sculptures & Plants
+  const marbleDais = buildCircularMarbleDais(daisCenterZ, mats, track, !isSoftwareGl);
+  scene.add(marbleDais);
+
+  const velvetDrapes = buildVelvetDrapes(
+    2.25,
+    backWallZ,
+    proposalCeilingHeight,
+    mats,
+    track
+  );
+  scene.add(velvetDrapes);
+
+  const proposalBench = buildCushionedBench(2.4, mats, track, !isSoftwareGl);
+  proposalBench.position.set(0, 0, proposalZ - 2.25);
+  scene.add(proposalBench);
+  addObstacle(-1.35, 1.35, proposalZ - 2.75, proposalZ - 1.75);
+
+  const sanctPlinthL = buildMarblePlinthWithSculpture('rings', mats, track, !isSoftwareGl);
+  sanctPlinthL.position.set(-4.75, 0, proposalZ - 0.7);
+  scene.add(sanctPlinthL);
+  addObstacle(-5.25, -4.25, proposalZ - 1.2, proposalZ - 0.2);
+
+  const sanctPlinthR = buildMarblePlinthWithSculpture('vase', mats, track, !isSoftwareGl);
+  sanctPlinthR.position.set(4.75, 0, proposalZ - 0.7);
+  scene.add(sanctPlinthR);
+  addObstacle(4.25, 5.25, proposalZ - 1.2, proposalZ - 0.2);
+
+  [
+    [-5.45, backWallZ + 1.25, true],
+    [5.45, backWallZ + 1.25, true],
+    [-5.45, proposalZ + 3.05, false],
+    [5.45, proposalZ + 3.05, false],
+  ].forEach(([px, pz, flowers]) => {
+    const p = buildTallPottedPlant(Boolean(flowers), mats, track, !isSoftwareGl);
+    p.position.set(Number(px), 0, Number(pz));
+    scene.add(p);
+  });
+
+  // ============================================================================
+  // 7. CLASSICAL ALABASTER MUSEUM ENTRANCE FACADE ({MuseumTitle} + Double Doors)
+  // ============================================================================
   const facadeGroup = new THREE.Group();
   facadeGroup.position.set(0, 0, doorZ);
   scene.add(facadeGroup);
 
   const leftWingWall = new THREE.Mesh(
-    track(new THREE.BoxGeometry(4.4, wallHeight + 0.4, 0.5)),
+    track(new THREE.BoxGeometry(5.2, galleryWallHeight + 0.4, 0.5)),
     alabasterMat
   );
-  leftWingWall.position.set(-3.65, (wallHeight + 0.4) / 2, 0);
+  leftWingWall.position.set(-4.05, (galleryWallHeight + 0.4) / 2, 0);
   facadeGroup.add(leftWingWall);
 
   const rightWingWall = new THREE.Mesh(
-    track(new THREE.BoxGeometry(4.4, wallHeight + 0.4, 0.5)),
+    track(new THREE.BoxGeometry(5.2, galleryWallHeight + 0.4, 0.5)),
     alabasterMat
   );
-  rightWingWall.position.set(3.65, (wallHeight + 0.4) / 2, 0);
+  rightWingWall.position.set(4.05, (galleryWallHeight + 0.4) / 2, 0);
   facadeGroup.add(rightWingWall);
 
-  const lintel = new THREE.Mesh(
+  const facadeLintel = new THREE.Mesh(
     track(new THREE.BoxGeometry(3.2, 1.55, 0.55)),
     alabasterMat
   );
-  lintel.position.set(0, 3.85, 0);
-  facadeGroup.add(lintel);
+  facadeLintel.position.set(0, 3.85, 0);
+  facadeGroup.add(facadeLintel);
 
   const pediment = new THREE.Mesh(
-    track(new THREE.BoxGeometry(12.2, 0.45, 0.85)),
+    track(new THREE.BoxGeometry(13.8, 0.45, 0.85)),
     alabasterMat
   );
-  pediment.position.set(0, wallHeight + 0.45, 0.08);
+  pediment.position.set(0, galleryWallHeight + 0.45, 0.08);
   facadeGroup.add(pediment);
 
-  [-1.85, 1.85].forEach((cx) => {
+  [-1.9, 1.9].forEach((cx) => {
     const col = new THREE.Mesh(
       track(new THREE.CylinderGeometry(0.18, 0.21, 3.4, 16)),
       alabasterMat
@@ -579,12 +1297,13 @@ export function buildVideoMuseumScene(
   });
 
   let signTex = track(createFacadeSignTexture(museumTitle));
+  signTex.anisotropy = Math.min(maxAnisotropy, 8);
   const signMat = track(new THREE.MeshBasicMaterial({ map: signTex }));
   const signMesh = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(2.4, 0.6)),
+    track(new THREE.PlaneGeometry(2.9, 0.68)),
     signMat
   );
-  signMesh.position.set(0, 3.65, 0.3);
+  signMesh.position.set(0, 3.72, 0.31);
   facadeGroup.add(signMesh);
 
   const makeDoor = (side: -1 | 1) => {
@@ -599,7 +1318,7 @@ export function buildVideoMuseumScene(
 
     const handle = new THREE.Mesh(
       track(new THREE.SphereGeometry(0.055, 10, 10)),
-      goldTrimMat
+      mats.gold
     );
     handle.position.set(-side * 1.24, 1.4, 0.09);
     pivot.add(handle);
@@ -614,23 +1333,36 @@ export function buildVideoMuseumScene(
   const leftDoorPivot = makeDoor(-1);
   const rightDoorPivot = makeDoor(1);
 
-  // Dynamic Exhibits from Supabase `memories` table
+  const introSpillLight = new THREE.PointLight('#ffdfaa', 0.0, 12, 1.5);
+  introSpillLight.position.set(0, 2.35, doorZ - 1.1);
+  scene.add(introSpillLight);
+
+  let danceSpotLight: THREE.SpotLight | null = null;
+  if (!isSoftwareGl) {
+    danceSpotLight = new THREE.SpotLight('#ffebd2', 0.0, 10.5, Math.PI * 0.24, 0.88, 1.4);
+    danceSpotLight.position.set(danceCenter.x, galleryWallHeight - 0.25, danceCenter.z);
+    danceSpotLight.target.position.set(danceCenter.x, 0.85, danceCenter.z);
+    scene.add(danceSpotLight);
+    scene.add(danceSpotLight.target);
+  }
+
+  // ============================================================================
+  // 8. CURATED GALLERY HANG + HERO ACCENT WALLS + LAZY PHOTO LOADER + PLAQUES
+  // ============================================================================
   const texLoader = new THREE.TextureLoader();
   texLoader.setCrossOrigin('anonymous');
+
   const exhibitStops: ExhibitStop[] = [];
   const frameTargets: FrameTargetInfo[] = [];
   const frameGlowMats: THREE.MeshBasicMaterial[] = [];
+  const lazyTasks: LazyFrameTask[] = [];
+  const loadedGalleries = new Set<number>();
 
-  // Shared roving PointLight for heartbeat frame pulse (mobile-friendly single light)
-  const proximityGlowLight = new THREE.PointLight('#ffdfaa', 0, 4.4, 1.5);
-  scene.add(proximityGlowLight);
+  // Shared unit 1x1 geometries so dynamic aspect-ratio sizing does zero buffer allocation
+  const unitBoxGeo = track(new THREE.BoxGeometry(1, 1, 1));
+  const unitPlaneGeo = track(new THREE.PlaneGeometry(1, 1));
+  const spotCanGeo = track(new THREE.CylinderGeometry(0.042, 0.058, 0.14, 10));
 
-  const frameOuterGeo = track(new THREE.BoxGeometry(2.05, 1.55, 0.08));
-  const frameHaloGeo = track(new THREE.PlaneGeometry(2.42, 1.92));
-  const frameMatteGeo = track(new THREE.PlaneGeometry(1.9, 1.4));
-  const photoPlaneGeo = track(new THREE.PlaneGeometry(1.72, 1.22));
-  const fixtureBarGeo = track(new THREE.BoxGeometry(0.55, 0.036, 0.06));
-  const fixtureArmGeo = track(new THREE.BoxGeometry(0.035, 0.035, 0.18));
   const frameShadowTex = track(createFrameWallShadowTexture());
   const frameShadowMat = track(
     new THREE.MeshBasicMaterial({
@@ -639,112 +1371,343 @@ export function buildVideoMuseumScene(
       depthWrite: false,
     })
   );
+  const spotBeamTex = track(createSpotBeamTexture());
+  const spotBeamMat = track(
+    new THREE.MeshBasicMaterial({
+      map: spotBeamTex,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
 
-  memories.forEach((mem, idx) => {
-    const isLeft = idx % 2 === 0;
-    const bayIdx = Math.floor(idx / 2);
-    const zPos = startGalleryZ - bayIdx * baySpacing;
-    const xPos = isLeft ? -2.45 : 2.45;
+  const proximityGlowLight = new THREE.PointLight('#ffdfaa', 0, 4.8, 1.5);
+  scene.add(proximityGlowLight);
 
-    const partition = new THREE.Mesh(
-      track(new THREE.BoxGeometry(3.2, 3.3, 0.36)),
-      partitionMat
-    );
-    partition.position.set(xPos, 1.65, zPos);
-    partition.castShadow = !isSoftwareGl;
-    partition.receiveShadow = !isSoftwareGl;
-    scene.add(partition);
+  const trackCanPositions: Array<{ x: number; y: number; z: number; aimX: number; aimY: number }> = [];
 
-    const partSkirt = new THREE.Mesh(
-      track(new THREE.BoxGeometry(3.24, 0.14, 0.38)),
-      goldTrimMat
-    );
-    partSkirt.position.set(xPos, 0.07, zPos);
-    scene.add(partSkirt);
-
-    const blushPanel = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(2.7, 2.55)),
-      blushAccentMat
-    );
-    blushPanel.position.set(xPos, 1.85, zPos + 0.19);
-    scene.add(blushPanel);
-
-    const mountZ = zPos + 0.21;
-
-    const wallShadow = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(2.35, 1.85)),
-      frameShadowMat
-    );
-    wallShadow.position.set(xPos, 1.88, mountZ - 0.005);
-    scene.add(wallShadow);
-
-    const frameGroup = new THREE.Group();
-    frameGroup.position.set(xPos, 1.92, mountZ);
-    scene.add(frameGroup);
-
-    const haloMat = track(
-      new THREE.MeshBasicMaterial({
-        color: '#ffdf9e',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+  galleryLayouts.forEach((gl) => {
+    const accentMat = track(
+      new THREE.MeshStandardMaterial({
+        color: gl.accentColor,
+        roughness: 0.86,
+        metalness: 0.02,
       })
     );
-    const haloMesh = new THREE.Mesh(frameHaloGeo, haloMat);
-    haloMesh.position.z = -0.008;
-    frameGroup.add(haloMesh);
-    frameGlowMats.push(haloMat);
 
-    const borderMat = idx % 2 === 0 ? goldTrimMat : woodFrameMat;
-    const outerFrame = new THREE.Mesh(frameOuterGeo, borderMat);
-    outerFrame.castShadow = !isSoftwareGl;
-    outerFrame.userData.memoryIndex = idx;
-    outerFrame.layers.enable(1);
-    frameGroup.add(outerFrame);
-
-    const matte = new THREE.Mesh(frameMatteGeo, plinthMat);
-    matte.position.z = 0.044;
-    matte.userData.memoryIndex = idx;
-    matte.layers.enable(1);
-    frameGroup.add(matte);
-
-    const fallbackTex = track(createFallbackMemoryTexture(mem.title, mem.date));
-    const photoMat = track(
-      new THREE.MeshBasicMaterial({ map: fallbackTex })
+    // Deep accent wall behind the Hero painting + subtle gold molding perimeter
+    const accentW = gl.length - 1.2;
+    const accentH = galleryWallHeight - 1.28; // sits cleanly between wainscoting (0.89) and crown (4.35)
+    const accentWallX = gl.focalSide * (innerWallX - 0.022);
+    const accentPanel = new THREE.Mesh(
+      track(new THREE.BoxGeometry(0.035, accentH, accentW)),
+      accentMat
     );
-    const photoMesh = new THREE.Mesh(photoPlaneGeo, photoMat);
-    photoMesh.position.z = 0.048;
-    photoMesh.userData.memoryIndex = idx;
-    photoMesh.layers.enable(1);
-    frameGroup.add(photoMesh);
+    accentPanel.position.set(accentWallX, 0.92 + accentH / 2, gl.zMid);
+    accentPanel.receiveShadow = !isSoftwareGl;
+    scene.add(accentPanel);
 
-    // Subtle mirrored copy of the frame + photo + overhead light under y=0
-    const mirrorPhotoMat = track(
-      new THREE.MeshBasicMaterial({
-        map: fallbackTex,
-        color: '#dfd5d8',
-        side: THREE.DoubleSide,
-      })
+    // Elegant serif Gallery Title frieze on the accent wall above the hero painting
+    const wallTitleTex = track(createGalleryTitleTexture(gl.title, gl.subtitle));
+    wallTitleTex.anisotropy = Math.min(maxAnisotropy, 8);
+    const wallTitle = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(2.5, 0.6)),
+      track(new THREE.MeshBasicMaterial({ map: wallTitleTex, transparent: true }))
     );
-    const mirrorOuter = new THREE.Mesh(
-      frameOuterGeo,
-      idx % 2 === 0 ? mirrorGoldMat : mirrorWoodMat
+    wallTitle.rotation.y = gl.focalSide === -1 ? Math.PI / 2 : -Math.PI / 2;
+    wallTitle.position.set(
+      gl.focalSide * (innerWallX - 0.055),
+      3.18,
+      gl.zMid
     );
-    mirrorOuter.position.set(xPos, -1.92, mountZ);
-    reflectionGroup.add(mirrorOuter);
+    scene.add(wallTitle);
 
-    const mirrorPhoto = new THREE.Mesh(photoPlaneGeo, mirrorPhotoMat);
-    mirrorPhoto.position.set(xPos, -1.92, mountZ + 0.048);
-    mirrorPhoto.scale.y = -1;
-    reflectionGroup.add(mirrorPhoto);
+    // Compute curated placement specs for every photo in this gallery (exact album order!)
+    interface SlotSpec {
+      mem: MemoryRecord;
+      globalIdx: number;
+      wallSide: -1 | 1;
+      z: number;
+      y: number;
+      maxW: number;
+      maxH: number;
+      isHero: boolean;
+    }
 
-    mirrorCeilingLights.push(new THREE.Vector3(xPos, 2.86, mountZ + 0.25));
+    const specs: SlotSpec[] = [];
+    if (gl.slice.length > 0) {
+      // First memory in gallery -> Hero frame on focal accent wall
+      specs.push({
+        mem: gl.slice[0],
+        globalIdx: gl.startGlobalIdx,
+        wallSide: gl.focalSide,
+        z: gl.zMid,
+        y: 1.54,
+        maxW: 2.38,
+        maxH: 1.58,
+        isHero: true,
+      });
 
-    const url = getMemoryPhotoUrl(mem.image_path);
-    if (url) {
+      const comp = gl.slice.slice(1);
+      const compSide = (-gl.focalSide) as -1 | 1;
+      const r = comp.length;
+
+      if (r === 1) {
+        specs.push({
+          mem: comp[0],
+          globalIdx: gl.startGlobalIdx + 1,
+          wallSide: compSide,
+          z: gl.zMid,
+          y: 1.52,
+          maxW: 1.85,
+          maxH: 1.28,
+          isHero: false,
+        });
+      } else if (r === 2) {
+        // Balanced Pair
+        const offsets = [1.85, -1.85];
+        comp.forEach((m, i) => {
+          specs.push({
+            mem: m,
+            globalIdx: gl.startGlobalIdx + 1 + i,
+            wallSide: compSide,
+            z: gl.zMid + offsets[i],
+            y: 1.52,
+            maxW: 1.56,
+            maxH: 1.14,
+            isHero: false,
+          });
+        });
+      } else if (r === 3) {
+        // Symmetrical Triptych
+        const offsets = [2.8, 0, -2.8];
+        comp.forEach((m, i) => {
+          specs.push({
+            mem: m,
+            globalIdx: gl.startGlobalIdx + 1 + i,
+            wallSide: compSide,
+            z: gl.zMid + offsets[i],
+            y: 1.52,
+            maxW: 1.46,
+            maxH: 1.08,
+            isHero: false,
+          });
+        });
+      } else if (r >= 4) {
+        // Salon-style Cluster (2-tier balanced grid)
+        const cols = Math.ceil(r / 2);
+        const colSpacing = 2.95;
+        const zStart = gl.zMid + ((cols - 1) * colSpacing) / 2;
+        comp.forEach((m, i) => {
+          const col = Math.floor(i / 2);
+          const isLastSolo = i === r - 1 && r % 2 === 1;
+          const row = i % 2; // 0 = upper, 1 = lower
+          specs.push({
+            mem: m,
+            globalIdx: gl.startGlobalIdx + 1 + i,
+            wallSide: compSide,
+            z: zStart - col * colSpacing,
+            y: isLastSolo ? 1.52 : row === 0 ? 2.02 : 1.08,
+            maxW: 1.32,
+            maxH: isLastSolo ? 1.04 : 0.76,
+            isHero: false,
+          });
+        });
+      }
+    }
+
+    specs.forEach((sp) => {
+      const inward = -sp.wallSide; // +1 for West wall, -1 for East wall
+      const frameYaw = sp.wallSide === -1 ? Math.PI / 2 : -Math.PI / 2;
+      const wallFaceX = sp.wallSide * (innerWallX - (sp.isHero ? 0.05 : 0.02));
+      const mountX = wallFaceX + inward * 0.055;
+
+      // Soft track-spot warm beam wash behind the frame
+      const beamDecal = new THREE.Mesh(unitPlaneGeo, spotBeamMat);
+      beamDecal.scale.set(sp.maxW + 1.25, sp.maxH + 1.65, 1);
+      beamDecal.position.set(wallFaceX + inward * 0.015, sp.y + 0.16, sp.z);
+      beamDecal.rotation.y = frameYaw;
+      scene.add(beamDecal);
+
+      // Soft contact shadow directly behind the frame
+      const wallShadow = new THREE.Mesh(unitPlaneGeo, frameShadowMat);
+      wallShadow.scale.set(sp.maxW + 0.45, sp.maxH + 0.45, 1);
+      wallShadow.position.set(wallFaceX + inward * 0.022, sp.y - 0.03, sp.z);
+      wallShadow.rotation.y = frameYaw;
+      scene.add(wallShadow);
+
+      const frameGroup = new THREE.Group();
+      frameGroup.position.set(mountX, sp.y, sp.z);
+      frameGroup.rotation.y = frameYaw;
+      scene.add(frameGroup);
+
+      const matPad = sp.isHero ? 0.095 : 0.075;
+      const framePad = sp.isHero ? 0.068 : 0.054;
+      const initPhotoW = sp.maxW * 0.92;
+      const initPhotoH = sp.maxH * 0.92;
+
+      const haloMat = track(
+        new THREE.MeshBasicMaterial({
+          color: '#ffdf9e',
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const haloMesh = new THREE.Mesh(unitPlaneGeo, haloMat);
+      haloMesh.scale.set(initPhotoW + 0.44, initPhotoH + 0.44, 1);
+      haloMesh.position.z = -0.008;
+      frameGroup.add(haloMesh);
+      frameGlowMats[sp.globalIdx] = haloMat;
+
+      const borderMat = sp.isHero || sp.globalIdx % 2 === 0 ? mats.gold : mats.oak;
+      const outerFrame = new THREE.Mesh(unitBoxGeo, borderMat);
+      outerFrame.scale.set(
+        initPhotoW + (matPad + framePad) * 2,
+        initPhotoH + (matPad + framePad) * 2,
+        0.075
+      );
+      outerFrame.castShadow = !isSoftwareGl;
+      outerFrame.userData.memoryIndex = sp.globalIdx;
+      outerFrame.layers.enable(1);
+      frameGroup.add(outerFrame);
+
+      const matte = new THREE.Mesh(unitPlaneGeo, whiteMatteMat);
+      matte.scale.set(initPhotoW + matPad * 2, initPhotoH + matPad * 2, 1);
+      matte.position.z = 0.042;
+      matte.userData.memoryIndex = sp.globalIdx;
+      matte.layers.enable(1);
+      frameGroup.add(matte);
+
+      const fallbackTex = track(createFallbackMemoryTexture(sp.mem.title, sp.mem.date));
+      const photoMat = track(new THREE.MeshBasicMaterial({ map: fallbackTex }));
+      const photoMesh = new THREE.Mesh(unitPlaneGeo, photoMat);
+      photoMesh.scale.set(initPhotoW, initPhotoH, 1);
+      photoMesh.position.z = 0.048;
+      photoMesh.userData.memoryIndex = sp.globalIdx;
+      photoMesh.layers.enable(1);
+      frameGroup.add(photoMesh);
+
+      // Picture-rail light bar mounted cleanly above frame
+      const bar = new THREE.Mesh(unitBoxGeo, mats.gold);
+      bar.scale.set(Math.min(0.85, initPhotoW * 0.42), 0.032, 0.055);
+      bar.position.set(0, initPhotoH / 2 + matPad + framePad + 0.14, 0.14);
+      frameGroup.add(bar);
+
+      // Museum label plaque mounted beside the painting (never overlapping!)
+      const placardStyle = sp.isHero ? 'gold' : 'white';
+      const placardTex = track(
+        createPlacardTexture(
+          sp.mem.title,
+          sp.mem.date,
+          sp.mem.caption || '',
+          sp.globalIdx + 1,
+          placardStyle
+        )
+      );
+      placardTex.anisotropy = Math.min(maxAnisotropy, 8);
+      const placard = new THREE.Mesh(
+        track(new THREE.PlaneGeometry(0.46, 0.29)),
+        track(new THREE.MeshBasicMaterial({ map: placardTex }))
+      );
+      const placardZ =
+        sp.z + sp.wallSide * (initPhotoW / 2 + matPad + framePad + 0.36);
+      const placardY = Math.max(1.06, sp.y - 0.12);
+      placard.position.set(wallFaceX + inward * 0.03, placardY, placardZ);
+      placard.rotation.y = frameYaw;
+      placard.userData.memoryIndex = sp.globalIdx;
+      placard.layers.enable(1);
+      scene.add(placard);
+
+      // Track spotlight can aimed from ceiling track rail toward this frame
+      trackCanPositions.push({
+        x: sp.wallSide * 4.35,
+        y: galleryWallHeight - 0.42,
+        z: sp.z,
+        aimX: mountX,
+        aimY: sp.y,
+      });
+
+      const walkDistFromWall = sp.isHero ? 2.75 : 2.35;
+      const walkPos = new THREE.Vector3(
+        sp.wallSide * (innerWallX - walkDistFromWall),
+        0,
+        sp.z
+      );
+      const framePos = new THREE.Vector3(mountX, sp.y, sp.z);
+
+      exhibitStops[sp.globalIdx] = {
+        index: sp.globalIdx,
+        galleryIndex: gl.index,
+        memory: sp.mem,
+        walkPos,
+        walkYaw: frameYaw,
+        framePos,
+      };
+      frameTargets[sp.globalIdx] = {
+        memoryId: sp.mem.id,
+        index: sp.globalIdx,
+        galleryIndex: gl.index,
+        pos: framePos,
+      };
+
+      lazyTasks.push({
+        galleryIndex: gl.index,
+        url: getMemoryPhotoUrl(sp.mem.image_path),
+        photoMat,
+        photoMesh,
+        matte,
+        outerFrame,
+        wallShadow,
+        haloMesh,
+        bar,
+        placard,
+        maxW: sp.maxW,
+        maxH: sp.maxH,
+        matPad,
+        framePad,
+        wallSide: sp.wallSide,
+        frameZ: sp.z,
+        frameY: sp.y,
+        loaded: false,
+      });
+    });
+  });
+
+  // Instanced track spotlight cans along ceiling rails
+  if (trackCanPositions.length > 0) {
+    const canInst = new THREE.InstancedMesh(
+      spotCanGeo,
+      trackHousingMat,
+      trackCanPositions.length
+    );
+    const dummy = new THREE.Object3D();
+    const targetVec = new THREE.Vector3();
+    trackCanPositions.forEach((tc, idx) => {
+      dummy.position.set(tc.x, tc.y, tc.z);
+      targetVec.set(tc.aimX, tc.aimY, tc.z);
+      dummy.lookAt(targetVec);
+      dummy.rotateX(Math.PI / 2);
+      dummy.updateMatrix();
+      canInst.setMatrixAt(idx, dummy.matrix);
+    });
+    canInst.instanceMatrix.needsUpdate = true;
+    canInst.computeBoundingSphere();
+    scene.add(canInst);
+  }
+
+  // Per-gallery lazy texture loader with aspect-ratio fitting
+  const loadGalleryPhotos = (galleryIndex: number) => {
+    if (loadedGalleries.has(galleryIndex)) return;
+    loadedGalleries.add(galleryIndex);
+
+    for (const task of lazyTasks) {
+      if (task.galleryIndex !== galleryIndex || task.loaded || !task.url) continue;
+      task.loaded = true;
       texLoader.load(
-        url,
+        task.url,
         (loadedTex) => {
           loadedTex.colorSpace = THREE.SRGBColorSpace;
           loadedTex.anisotropy = Math.min(maxAnisotropy, 8);
@@ -752,94 +1715,60 @@ export function buildVideoMuseumScene(
           loadedTex.minFilter = THREE.LinearMipmapLinearFilter;
           loadedTex.magFilter = THREE.LinearFilter;
           loadedTex.needsUpdate = true;
-          photoMat.map = loadedTex;
-          photoMat.needsUpdate = true;
-          mirrorPhotoMat.map = loadedTex;
-          mirrorPhotoMat.needsUpdate = true;
+
+          // Fit exact aspect ratio inside frame slot without stretching or cropping
+          const img = loadedTex.image as { width?: number; height?: number } | undefined;
+          const imgW = img?.width || 4;
+          const imgH = img?.height || 3;
+          const aspect = THREE.MathUtils.clamp(imgW / Math.max(1, imgH), 0.55, 1.85);
+
+          let photoW = task.maxW;
+          let photoH = photoW / aspect;
+          if (photoH > task.maxH) {
+            photoH = task.maxH;
+            photoW = photoH * aspect;
+          }
+
+          const matW = photoW + task.matPad * 2;
+          const matH = photoH + task.matPad * 2;
+          const outW = matW + task.framePad * 2;
+          const outH = matH + task.framePad * 2;
+
+          task.photoMesh.scale.set(photoW, photoH, 1);
+          task.matte.scale.set(matW, matH, 1);
+          task.outerFrame.scale.set(outW, outH, 0.075);
+          task.wallShadow.scale.set(outW + 0.36, outH + 0.36, 1);
+          task.haloMesh.scale.set(outW + 0.32, outH + 0.32, 1);
+          task.bar.scale.set(Math.min(0.85, photoW * 0.42), 0.032, 0.055);
+          task.bar.position.set(0, outH / 2 + 0.09, 0.14);
+
+          task.placard.position.z =
+            task.frameZ + task.wallSide * (outW / 2 + 0.32);
+
+          task.photoMat.map = loadedTex;
+          task.photoMat.needsUpdate = true;
           disposables.push(loadedTex);
         },
         undefined,
         () => {
-          // Keep clean fallback texture
+          // Keep archival fallback texture cleanly if remote photo fails
         }
       );
     }
+  };
 
-    const arm = new THREE.Mesh(fixtureArmGeo, goldTrimMat);
-    arm.position.set(0, 0.92, 0.09);
-    frameGroup.add(arm);
-
-    const bar = new THREE.Mesh(fixtureBarGeo, goldTrimMat);
-    bar.position.set(0, 0.92, 0.19);
-    frameGroup.add(bar);
-
-    if (!isSoftwareGl) {
-      const spot = new THREE.SpotLight('#ffebd0', 0.85, 4.8, Math.PI * 0.22, 0.8, 1.6);
-      spot.position.set(xPos, 2.95, mountZ + 0.72);
-      spot.target.position.set(xPos, 1.88, mountZ);
-      scene.add(spot);
-      scene.add(spot.target);
+  const loadAllGalleryPhotos = () => {
+    for (let g = 0; g < numGalleries; g++) {
+      loadGalleryPhotos(g);
     }
+  };
 
-    const plinth = new THREE.Mesh(
-      track(new THREE.BoxGeometry(1.15, 0.72, 0.45)),
-      plinthMat
-    );
-    plinth.position.set(xPos, 0.36, mountZ + 0.52);
-    plinth.castShadow = !isSoftwareGl;
-    plinth.receiveShadow = !isSoftwareGl;
-    plinth.userData.memoryIndex = idx;
-    plinth.layers.enable(1);
-    scene.add(plinth);
+  // Preload Gallery 0 immediately so the first gallery is sharp upon entry
+  loadGalleryPhotos(0);
 
-    const placardTex = track(createPlacardTexture(mem.title, mem.date, idx + 1));
-    const placard = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(0.95, 0.36)),
-      track(new THREE.MeshBasicMaterial({ map: placardTex }))
-    );
-    placard.position.set(xPos, 0.74, mountZ + 0.52);
-    placard.rotation.x = -Math.PI * 0.32;
-    placard.userData.memoryIndex = idx;
-    placard.layers.enable(1);
-    scene.add(placard);
-
-    exhibitStops.push({
-      index: idx,
-      memory: mem,
-      walkPos: new THREE.Vector3(xPos, 0, mountZ + 2.35),
-      walkYaw: 0,
-    });
-    frameTargets.push({
-      memoryId: mem.id,
-      index: idx,
-      pos: new THREE.Vector3(xPos, 1.92, mountZ + 0.65),
-    });
-  });
-
-  // Proposal Sanctuary at the far end
-  const proposalPosition = new THREE.Vector3(0, 0, proposalZ + 2.2);
-
-  const benchGroup = new THREE.Group();
-  benchGroup.position.set(0, 0, proposalZ + 1.15);
-  const benchTop = new THREE.Mesh(
-    track(new THREE.BoxGeometry(2.3, 0.08, 0.62)),
-    woodFrameMat
-  );
-  benchTop.position.y = 0.46;
-  benchTop.castShadow = !isSoftwareGl;
-  benchGroup.add(benchTop);
-
-  [-0.95, 0.95].forEach((lx) => {
-    const leg = new THREE.Mesh(
-      track(new THREE.BoxGeometry(0.09, 0.44, 0.52)),
-      goldTrimMat
-    );
-    leg.position.set(lx, 0.22, 0);
-    benchGroup.add(leg);
-  });
-  scene.add(benchGroup);
-
-  // Large Framed Proposal Wall Screen (positioned cleanly below the Name Neon Sign)
+  // ============================================================================
+  // 9. PROPOSAL SCREEN + ROMANTIC UPGRADES + SUNBEAM DUST PARTICLES
+  // ============================================================================
   const screenCanvas = document.createElement('canvas');
   screenCanvas.width = 1024;
   screenCanvas.height = 540;
@@ -848,24 +1777,23 @@ export function buildVideoMuseumScene(
   screenTex.anisotropy = Math.min(maxAnisotropy, 8);
 
   const screenBorder = new THREE.Mesh(
-    track(new THREE.BoxGeometry(5.3, 2.82, 0.12)),
-    goldTrimMat
+    track(new THREE.BoxGeometry(5.32, 2.84, 0.12)),
+    mats.gold
   );
-  screenBorder.position.set(0, 1.88, backWallZ + 0.26);
+  screenBorder.position.set(0, 2.26, backWallZ + 0.28);
   scene.add(screenBorder);
 
   const proposalScreenMesh = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(4.96, 2.54)),
+    track(new THREE.PlaneGeometry(4.98, 2.56)),
     track(new THREE.MeshBasicMaterial({ map: screenTex }))
   );
-  proposalScreenMesh.position.set(0, 1.88, backWallZ + 0.34);
+  proposalScreenMesh.position.set(0, 2.26, backWallZ + 0.36);
   proposalScreenMesh.userData.isProposalScreen = true;
   proposalScreenMesh.layers.enable(1);
   scene.add(proposalScreenMesh);
 
-  // Subtle mirrored Proposal Screen reflection under y=0
   const mirrorProposalScreen = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(4.96, 2.54)),
+    track(new THREE.PlaneGeometry(4.98, 2.56)),
     track(
       new THREE.MeshBasicMaterial({
         map: screenTex,
@@ -874,40 +1802,43 @@ export function buildVideoMuseumScene(
       })
     )
   );
-  mirrorProposalScreen.position.set(0, -1.88, backWallZ + 0.34);
+  mirrorProposalScreen.position.set(0, -2.26, backWallZ + 0.36);
   mirrorProposalScreen.scale.y = -1;
   reflectionGroup.add(mirrorProposalScreen);
 
-  // 1, 2, 5. Romantic Scene Upgrades (Flower Tunnel, Hanging Ornaments, Name Neon Sign)
   const sharedRoseGeo = createSculptedRoseGeometry(track);
   const heartGeo = track(createHeartGeometry());
 
   const flowerTunnel = buildFlowerTunnel(scene, proposalZ, sharedRoseGeo, track);
   const hangingOrnaments = buildHangingOrnaments(
     scene,
-    startGalleryZ,
-    bayCount,
-    baySpacing,
+    galleryLayouts.map((gl) => gl.zMid),
     proposalZ,
     backWallZ,
-    wallHeight,
+    galleryWallHeight,
+    proposalCeilingHeight,
     sharedRoseGeo,
     heartGeo,
     track
   );
-  const nameNeonSign = buildNameNeonSign(scene, backWallZ, maxAnisotropy, goldTrimMat, track);
+  const nameNeonSign = buildNameNeonSign(
+    scene,
+    backWallZ,
+    maxAnisotropy,
+    mats.gold,
+    track,
+    4.32
+  );
   reflectionGroup.add(nameNeonSign.mirrorMesh);
 
-  // Instanced mirrored warm light reflections under y=0 (tunnel bulbs, frame spots & ceiling lights)
+  // Instanced mirrored warm light reflections under y=0 (marble halls)
   const allMirrorLightPts = [
     ...mirrorCeilingLights,
     ...flowerTunnel.fairyMirrorPositions,
   ];
   if (allMirrorLightPts.length > 0) {
     const mirrorOrbGeo = track(new THREE.SphereGeometry(0.14, 7, 7));
-    const mirrorOrbMat = track(
-      new THREE.MeshBasicMaterial({ color: '#ffd9b8' })
-    );
+    const mirrorOrbMat = track(new THREE.MeshBasicMaterial({ color: '#ffd9b8' }));
     const mirrorLightInst = new THREE.InstancedMesh(
       mirrorOrbGeo,
       mirrorOrbMat,
@@ -925,19 +1856,55 @@ export function buildVideoMuseumScene(
     mirrorLightInst.computeBoundingSphere();
     reflectionGroup.add(mirrorLightInst);
   }
+  void mirrorGoldMat;
 
-  // Golden Secret Door & Hidden Secret Room (East Wall, unlocked at 100% Love Meter)
+  // Sunbeam Dust Particles in Gallery Skylights (1 lightweight Points draw call)
+  const dustCount = 180;
+  const dustPos = new Float32Array(dustCount * 3);
+  const dustBase = new Float32Array(dustCount * 3);
+  const dustPhase = new Float32Array(dustCount);
+  for (let i = 0; i < dustCount; i++) {
+    const anchor = sunbeamDustAnchors[i % Math.max(1, sunbeamDustAnchors.length)] || {
+      x: 0,
+      z: 0,
+      spanZ: 5,
+    };
+    const bx = anchor.x + (Math.random() - 0.5) * 3.4;
+    const by = 0.65 + Math.random() * 3.4;
+    const bz = anchor.z + (Math.random() - 0.5) * anchor.spanZ;
+    dustBase[i * 3] = bx;
+    dustBase[i * 3 + 1] = by;
+    dustBase[i * 3 + 2] = bz;
+    dustPos[i * 3] = bx;
+    dustPos[i * 3 + 1] = by;
+    dustPos[i * 3 + 2] = bz;
+    dustPhase[i] = Math.random() * Math.PI * 2;
+  }
+  const dustGeo = track(new THREE.BufferGeometry());
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  const dustMat = track(
+    new THREE.PointsMaterial({
+      color: '#fff3d6',
+      size: 0.042,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  scene.add(dustPoints);
+
+  // ============================================================================
+  // 10. GOLDEN SECRET DOOR & HIDDEN SECRET ROOM (East Wall of Entrance Hall)
+  // ============================================================================
   const secretRoomDepth = 6.6;
   const secretRoomWidth = 5.4;
   const secretRoomXMin = hallWidth / 2;
   const secretRoomXMax = hallWidth / 2 + secretRoomDepth;
   const secretRoomZMin = secretDoorZ - secretRoomWidth / 2;
   const secretRoomZMax = secretDoorZ + secretRoomWidth / 2;
-  const secretRoomCenter = new THREE.Vector3(
-    hallWidth / 2 + 2.45,
-    0,
-    secretDoorZ
-  );
+  const secretRoomCenter = new THREE.Vector3(hallWidth / 2 + 2.45, 0, secretDoorZ);
   const secretDoorPos = new THREE.Vector3(hallWidth / 2 - 1.15, 0, secretDoorZ);
 
   const secretDoorFrameMat = track(
@@ -959,7 +1926,6 @@ export function buildVideoMuseumScene(
     })
   );
 
-  // Ornate doorway arch frame on east wall
   [-doorHalfGap, doorHalfGap].forEach((dz) => {
     const jamb = new THREE.Mesh(
       track(new THREE.BoxGeometry(0.44, 3.12, 0.14)),
@@ -975,7 +1941,6 @@ export function buildVideoMuseumScene(
   doorArchTop.position.set(hallWidth / 2, 3.08, secretDoorZ);
   scene.add(doorArchTop);
 
-  // Hinged Golden Door (swings open into Secret Room when unlocked)
   const goldenDoorPivot = new THREE.Group();
   goldenDoorPivot.position.set(hallWidth / 2, 0, secretDoorZ - 0.98);
   scene.add(goldenDoorPivot);
@@ -1010,7 +1975,6 @@ export function buildVideoMuseumScene(
   secretDoorLight.position.set(hallWidth / 2 - 0.85, 2.5, secretDoorZ);
   scene.add(secretDoorLight);
 
-  // Secret Room Interior (plum-rose velvet chamber + banner + 3D heart light show)
   const secretWallMat = track(
     new THREE.MeshStandardMaterial({ color: '#261420', roughness: 0.84 })
   );
@@ -1031,26 +1995,33 @@ export function buildVideoMuseumScene(
     secretWallMat
   );
   secretCeiling.rotation.x = Math.PI / 2;
-  secretCeiling.position.set((secretRoomXMin + secretRoomXMax) / 2, wallHeight, secretDoorZ);
+  secretCeiling.position.set(
+    (secretRoomXMin + secretRoomXMax) / 2,
+    galleryWallHeight,
+    secretDoorZ
+  );
   scene.add(secretCeiling);
 
   const secretEastWall = new THREE.Mesh(
-    track(new THREE.BoxGeometry(0.3, wallHeight, secretRoomWidth + 0.3)),
+    track(new THREE.BoxGeometry(0.3, galleryWallHeight, secretRoomWidth + 0.3)),
     secretWallMat
   );
-  secretEastWall.position.set(secretRoomXMax, wallHeight / 2, secretDoorZ);
+  secretEastWall.position.set(secretRoomXMax, galleryWallHeight / 2, secretDoorZ);
   scene.add(secretEastWall);
 
   [secretRoomZMin, secretRoomZMax].forEach((sz) => {
     const sSideWall = new THREE.Mesh(
-      track(new THREE.BoxGeometry(secretRoomDepth, wallHeight, 0.28)),
+      track(new THREE.BoxGeometry(secretRoomDepth, galleryWallHeight, 0.28)),
       secretWallMat
     );
-    sSideWall.position.set((secretRoomXMin + secretRoomXMax) / 2, wallHeight / 2, sz);
+    sSideWall.position.set(
+      (secretRoomXMin + secretRoomXMax) / 2,
+      galleryWallHeight / 2,
+      sz
+    );
     scene.add(sSideWall);
   });
 
-  // Glowing Secret Message Banner on East End Wall
   const secretBannerCanvas = document.createElement('canvas');
   secretBannerCanvas.width = 1024;
   secretBannerCanvas.height = 320;
@@ -1061,7 +2032,7 @@ export function buildVideoMuseumScene(
 
   const secretBannerFrame = new THREE.Mesh(
     track(new THREE.BoxGeometry(0.08, 1.56, 4.4)),
-    goldTrimMat
+    mats.gold
   );
   secretBannerFrame.position.set(secretRoomXMax - 0.18, 2.65, secretDoorZ);
   scene.add(secretBannerFrame);
@@ -1074,7 +2045,6 @@ export function buildVideoMuseumScene(
   secretBannerMesh.position.set(secretRoomXMax - 0.23, 2.65, secretDoorZ);
   scene.add(secretBannerMesh);
 
-  // 3D Heart-Shaped Light Show inside the Secret Room
   const heartShowGroup = new THREE.Group();
   heartShowGroup.position.set(hallWidth / 2 + 4.4, 1.35, secretDoorZ);
   heartShowGroup.rotation.y = -Math.PI / 2;
@@ -1099,9 +2069,7 @@ export function buildVideoMuseumScene(
       Math.cos(4 * t);
     const basePos = new THREE.Vector3(hx * 0.055, hy * 0.055 + 0.15, 0);
     const mat = track(
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(1.4, 0.55, 0.78),
-      })
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.55, 0.78) })
     );
     const orb = new THREE.Mesh(lightOrbGeo, mat);
     orb.position.copy(basePos);
@@ -1115,7 +2083,9 @@ export function buildVideoMuseumScene(
 
   let secretUnlocked = false;
 
-  // Lazy-loaded Star Ceiling & Bengali Room Overlays & Placeable Decor Manager
+  // ============================================================================
+  // 11. STAR CEILING, BENGALI ROOM OVERLAYS & PLACEABLE DECOR MANAGER
+  // ============================================================================
   let starCeilingSystem: StarCeilingSystem | null = null;
   let starCeilingPromise: Promise<typeof import('./starCeiling')> | null = null;
   let currentStarCeilings: RoomStarCeilingsMap = {
@@ -1131,10 +2101,8 @@ export function buildVideoMuseumScene(
     );
 
     (['foyer', 'gallery', 'sanctuary'] as RoomId[]).forEach((rid) => {
-      const mesh = roomCeilingMeshes.get(rid);
-      if (mesh) {
-        mesh.visible = !starCeilings[rid];
-      }
+      const grp = roomCeilingGroups.get(rid);
+      if (grp) grp.visible = !starCeilings[rid];
     });
 
     if (anyStar && !starCeilingSystem) {
@@ -1146,7 +2114,8 @@ export function buildVideoMuseumScene(
         starCeilingSystem = mod.createStarCeilingSystem(
           roomRanges,
           hallWidth,
-          wallHeight
+          galleryWallHeight,
+          proposalCeilingHeight
         );
         scene.add(starCeilingSystem.group);
       }
@@ -1182,7 +2151,11 @@ export function buildVideoMuseumScene(
   const roomFlames: THREE.Object3D[] = [];
   const decorFlames: THREE.Object3D[] = [];
   const decorSwings: THREE.Object3D[] = [];
-  let currentThemes: RoomThemesMap = { foyer: 'classic', gallery: 'classic', sanctuary: 'classic' };
+  let currentThemes: RoomThemesMap = {
+    foyer: 'classic',
+    gallery: 'classic',
+    sanctuary: 'classic',
+  };
   let currentDecorItems: PlacedDecorItem[] = [];
   let currentSelectedDecorId: string | null = null;
 
@@ -1207,7 +2180,7 @@ export function buildVideoMuseumScene(
     if (!anyBengali && roomOverlayMap.size === 0) return;
 
     const { mod, kit } = anyBengali ? await ensureBengaliAssets() : { mod: null, kit: null };
-    if (themes !== currentThemes) return; // Stale async guard
+    if (themes !== currentThemes) return;
 
     roomFlames.length = 0;
     (['foyer', 'gallery', 'sanctuary'] as RoomId[]).forEach((rid) => {
@@ -1223,7 +2196,7 @@ export function buildVideoMuseumScene(
           range.zMin,
           range.zMax,
           hallWidth,
-          wallHeight,
+          rid === 'sanctuary' ? proposalCeilingHeight : galleryWallHeight,
           kit,
           roomFlames
         );
@@ -1242,7 +2215,8 @@ export function buildVideoMuseumScene(
       return;
     }
 
-    const { mod, kit } = items.length > 0 ? await ensureBengaliAssets() : { mod: null, kit: null };
+    const { mod, kit } =
+      items.length > 0 ? await ensureBengaliAssets() : { mod: null, kit: null };
     if (items !== currentDecorItems) return;
 
     const desiredIds = new Set(items.map((it) => it.id));
@@ -1283,7 +2257,9 @@ export function buildVideoMuseumScene(
     }
   };
 
-  // Capped Particle Pools: 65 Hearts + 150 Instanced Rose Petals + 72 Yes Confetti
+  // ============================================================================
+  // 12. CAPPED PARTICLE POOLS (Hearts + Rose Petals + Confetti + Dust Motes)
+  // ============================================================================
   const heartMatRed = track(
     new THREE.MeshStandardMaterial({
       color: '#d9385a',
@@ -1318,7 +2294,7 @@ export function buildVideoMuseumScene(
 
   const petalAndConfetti = createInstancedPetalAndConfettiSystem(
     scene,
-    wallHeight,
+    proposalCeilingHeight,
     track
   );
 
@@ -1358,12 +2334,19 @@ export function buildVideoMuseumScene(
     danceCenter,
     proposalScreenMesh,
     proposalPosition,
+    entranceStartPos,
+    doorZ,
+    daisCenterZ,
+    daisOuterRadius,
+    daisInnerRadius,
     exhibitStops,
     frameTargets,
+    galleryZones,
+    obstacles,
     walkableBounds: {
-      minX: -hallWidth / 2 + 0.85,
-      maxX: hallWidth / 2 - 0.85,
-      minZ: backWallZ + 1.4,
+      minX: -(innerWallX - 0.8),
+      maxX: innerWallX - 0.8,
+      minZ: backWallZ + 1.45,
       maxZ: doorZ + 3.0,
     },
     secretDoorPos,
@@ -1378,14 +2361,23 @@ export function buildVideoMuseumScene(
     },
     decorGroup,
     tunnelBounds: flowerTunnel.bounds,
+    getFloorHeightAt,
+    loadGalleryPhotos,
+    loadAllGalleryPhotos,
     updateMuseumTitle: (title: string) => {
       const nextTex = track(createFacadeSignTexture(title || 'Our Museum'));
+      nextTex.anisotropy = Math.min(maxAnisotropy, 8);
       signMat.map = nextTex;
       signMat.needsUpdate = true;
       signTex = nextTex;
     },
     updateCoupleNames: (yourName: string, partnerName: string) => {
       nameNeonSign.setCoupleNames(yourName, partnerName);
+      const nextNameplate = track(createBrassNameplateTexture(yourName, partnerName));
+      nextNameplate.anisotropy = Math.min(maxAnisotropy, 8);
+      nameplateMat.map = nextNameplate;
+      nameplateMat.needsUpdate = true;
+      nameplateTex = nextNameplate;
     },
     updateProposalScreen: (opts) => {
       drawProposalScreenCanvas(screenCanvas, opts);
@@ -1396,12 +2388,14 @@ export function buildVideoMuseumScene(
     syncDecorItems,
     setActiveProximityFrame: (index: number | null, pulseIntensity: number) => {
       for (let i = 0; i < frameGlowMats.length; i++) {
-        frameGlowMats[i].opacity = i === index ? 0.36 * pulseIntensity : 0;
+        if (frameGlowMats[i]) {
+          frameGlowMats[i].opacity = i === index ? 0.34 * pulseIntensity : 0;
+        }
       }
       if (index !== null && frameTargets[index]) {
         const ft = frameTargets[index];
         proximityGlowLight.position.set(ft.pos.x, ft.pos.y, ft.pos.z);
-        proximityGlowLight.intensity = 0.95 * pulseIntensity;
+        proximityGlowLight.intensity = 0.88 * pulseIntensity;
       } else {
         proximityGlowLight.intensity = 0;
       }
@@ -1422,18 +2416,30 @@ export function buildVideoMuseumScene(
       petalAndConfetti.burstConfetti(origin, count);
     },
     updateParticles: (dt, elapsed, heartOrigin, petalMode, couplePos, neonActive) => {
-      // Star ceiling update (only active when lazy-loaded)
       if (starCeilingSystem) {
         starCeilingSystem.update(dt, elapsed, currentStarCeilings);
       }
 
-      // Hanging roses, paper hearts & star lanterns gentle sway
       hangingOrnaments.update(elapsed);
-
-      // Warm pink Name Neon Sign flicker & glow
       nameNeonSign.update(dt, elapsed, neonActive);
 
-      // Golden Secret Door smooth swing + warm gold glow when unlocked
+      // Gentle sunbeam dust drift
+      const dustAttr = dustGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < dustCount; i++) {
+        const ph = dustPhase[i];
+        const bx = dustBase[i * 3];
+        const by = dustBase[i * 3 + 1];
+        const bz = dustBase[i * 3 + 2];
+        const driftY = ((by + elapsed * 0.06 + ph) % 3.5) + 0.55;
+        dustAttr.setXYZ(
+          i,
+          bx + Math.sin(elapsed * 0.45 + ph) * 0.22,
+          driftY,
+          bz + Math.cos(elapsed * 0.38 + ph) * 0.22
+        );
+      }
+      dustAttr.needsUpdate = true;
+
       const targetGoldenDoor = secretUnlocked ? -1.52 : 0;
       goldenDoorPivot.rotation.y = THREE.MathUtils.damp(
         goldenDoorPivot.rotation.y,
@@ -1454,7 +2460,6 @@ export function buildVideoMuseumScene(
         ? 0.55 + Math.sin(elapsed * 2.6) * 0.2
         : 0.18;
 
-      // Heart-Shaped Light Show inside the Secret Room
       const showWave = elapsed * 2.2;
       for (let i = 0; i < heartShowOrbs.length; i++) {
         const orb = heartShowOrbs[i];
@@ -1477,7 +2482,6 @@ export function buildVideoMuseumScene(
         }
       }
 
-      // 150-cap Instanced Rose Petal Rain & Celebration Confetti
       petalAndConfetti.update(dt, elapsed, petalMode, couplePos, flowerTunnel.bounds);
 
       for (const h of hearts) {
@@ -1497,7 +2501,6 @@ export function buildVideoMuseumScene(
         h.mesh.scale.set(s, s, s);
       }
 
-      // Gentle diya flame flicker & flower swing sway
       for (let i = 0; i < roomFlames.length; i++) {
         const fl = roomFlames[i];
         const flicker = 0.88 + Math.sin(elapsed * 9.5 + i * 1.7) * 0.14;
@@ -1525,6 +2528,7 @@ export function buildVideoMuseumScene(
         bengaliKit = null;
       }
       void signTex;
+      void nameplateTex;
     },
   };
 }

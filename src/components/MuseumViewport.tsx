@@ -76,6 +76,39 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+function resolveObstaclesXZ(
+  x: number,
+  z: number,
+  obstacles: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>,
+  radius: number,
+  wallsOnly = false
+): { x: number; z: number } {
+  let rx = x;
+  let rz = z;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (wallsOnly && o.minX > -6.0 && o.maxX < 6.0) continue;
+      const minX = o.minX - radius;
+      const maxX = o.maxX + radius;
+      const minZ = o.minZ - radius;
+      const maxZ = o.maxZ + radius;
+      if (rx > minX && rx < maxX && rz > minZ && rz < maxZ) {
+        const dLeft = rx - minX;
+        const dRight = maxX - rx;
+        const dMinZ = rz - minZ;
+        const dMaxZ = maxZ - rz;
+        const m = Math.min(dLeft, dRight, dMinZ, dMaxZ);
+        if (m === dLeft) rx = minX;
+        else if (m === dRight) rx = maxX;
+        else if (m === dMinZ) rz = minZ;
+        else rz = maxZ;
+      }
+    }
+  }
+  return { x: rx, z: rz };
+}
+
 function clampInsideMuseumXZ(
   prevX: number,
   nextX: number,
@@ -114,7 +147,7 @@ function clampInsideMuseumXZ(
       };
     }
     return {
-      x: THREE.MathUtils.clamp(nextX, b.minX, sb.maxX),
+      x: THREE.MathUtils.clamp(nextX, b.minX, b.maxX),
       z:
         nextX > sb.minX + 0.35
           ? THREE.MathUtils.clamp(nextZ, sb.minZ, sb.maxZ)
@@ -205,7 +238,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     onWebglError,
   };
 
-  const savedCouplePos = useRef(new THREE.Vector3(0, 0, 8.6));
+  const savedCouplePos = useRef(new THREE.Vector3(0, 0, 11.5));
   const savedCoupleYaw = useRef(0);
 
   const runtimeRef = useRef<{
@@ -324,13 +357,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     const rt = runtimeRef.current;
     if (!rt) return;
     if (stage === 'intro') {
+      const startPos = rt.museum.entranceStartPos;
+      const dZ = rt.museum.doorZ;
       rt.introState = { elapsed: 0, doorFired: false, finished: false };
-      rt.coupleRig.position.set(0, 0, 8.6);
+      rt.coupleRig.position.copy(startPos);
       rt.coupleRig.rotation.y = 0;
-      savedCouplePos.current.set(0, 0, 8.6);
+      savedCouplePos.current.copy(startPos);
       savedCoupleYaw.current = 0;
-      rt.camera.position.set(0, 2.05, 19.6);
-      rt.controls.target.set(0, 1.9, 11.4);
+      rt.camera.position.set(0, 2.05, dZ + 8.2);
+      rt.controls.target.set(0, 1.9, dZ);
       rt.museum.leftDoorPivot.rotation.y = 0;
       rt.museum.rightDoorPivot.rotation.y = 0;
       rt.museum.introSpillLight.intensity = 0;
@@ -343,11 +378,14 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
+    if (stage === 'memory_flash') {
+      rt.museum.loadAllGalleryPhotos();
+    }
     if (stage === 'yes_celebration' || stage === 'accepted' || stage === 'kissing') {
       const pPos = rt.museum.proposalPosition;
-      rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.8, pPos.z), 50);
+      rt.museum.burstHearts(new THREE.Vector3(pPos.x, 0.85, pPos.z), 50);
       if (stage === 'yes_celebration') {
-        rt.museum.burstConfetti(new THREE.Vector3(pPos.x, 0.2, pPos.z), 70);
+        rt.museum.burstConfetti(new THREE.Vector3(pPos.x, 0.25, pPos.z), 70);
       }
     }
     if (stage !== rt.prevStage) {
@@ -369,9 +407,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           elapsed: 0,
           duration: 1.4,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
+          toPos: new THREE.Vector3(-0.22, 1.78, pPos.z + 3.9),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(0, 1.45, pPos.z - 1.6),
+          toTarget: new THREE.Vector3(0, 1.55, pPos.z - 2.2),
         };
       } else if (stage === 'ring_closeup') {
         const pPos = rt.museum.proposalPosition;
@@ -380,9 +418,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           elapsed: 0,
           duration: 1.1,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(-0.08, 1.05, pPos.z + 1.15),
+          toPos: new THREE.Vector3(-0.08, 1.12, pPos.z + 1.15),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(-0.32, 0.72, pPos.z + 0.08),
+          toTarget: new THREE.Vector3(-0.32, 0.78, pPos.z + 0.08),
         };
       } else if (stage === 'proposing') {
         const pPos = rt.museum.proposalPosition;
@@ -391,9 +429,9 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           elapsed: 0,
           duration: 1.1,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
+          toPos: new THREE.Vector3(-0.22, 1.78, pPos.z + 3.9),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(0, 1.45, pPos.z - 1.6),
+          toTarget: new THREE.Vector3(0, 1.55, pPos.z - 2.2),
         };
       } else if (stage === 'tour' && rt.prevStage === 'intro') {
         rt.proposalTriggered = false;
@@ -405,25 +443,26 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           toPos: new THREE.Vector3(
             rt.coupleRig.position.x + 0.45,
             2.18,
-            rt.coupleRig.position.z + 3.85
+            rt.coupleRig.position.z + 3.7
           ),
           fromTarget: rt.controls.target.clone(),
           toTarget: new THREE.Vector3(
             rt.coupleRig.position.x,
             1.42,
-            rt.coupleRig.position.z - 1.45
+            rt.coupleRig.position.z - 1.5
           ),
         };
       } else if (stage === 'tour' && rt.prevStage === 'entrance') {
         rt.proposalTriggered = false;
+        const startPos = rt.museum.entranceStartPos;
         rt.flight = {
           active: true,
           elapsed: 0,
           duration: 1.35,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(0.45, 2.25, 12.2),
+          toPos: new THREE.Vector3(0.45, 2.22, startPos.z + 3.7),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(0, 1.45, 6.8),
+          toTarget: new THREE.Vector3(0, 1.45, startPos.z - 1.5),
         };
       } else if (stage === 'kissing') {
         rt.kissOrbitAngle = 0;
@@ -442,24 +481,45 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     if (tourRequest.type === 'exhibit' && typeof tourRequest.index === 'number') {
       const stop = rt.museum.exhibitStops[tourRequest.index];
       if (stop) {
+        rt.museum.loadGalleryPhotos(stop.galleryIndex);
+        rt.museum.loadGalleryPhotos(stop.galleryIndex + 1);
         rt.coupleRig.position.copy(stop.walkPos);
         rt.coupleRig.rotation.y = stop.walkYaw;
         savedCouplePos.current.copy(stop.walkPos);
         savedCoupleYaw.current = stop.walkYaw;
+
+        const sinY = Math.sin(stop.walkYaw);
+        const cosY = Math.cos(stop.walkYaw);
+        const rawToPos = new THREE.Vector3(
+          stop.walkPos.x + sinY * 3.55 + cosY * 0.3,
+          1.98,
+          stop.walkPos.z + cosY * 3.55 - sinY * 0.3
+        );
+        const clamped = clampInsideMuseumXZ(
+          stop.walkPos.x,
+          rawToPos.x,
+          rawToPos.z,
+          rt.museum.walkableBounds,
+          rt.museum.secretRoomBounds,
+          secretUnlockedRef.current
+        );
+        rawToPos.x = clamped.x;
+        rawToPos.z = clamped.z;
+
         rt.flight = {
           active: true,
           elapsed: 0,
           duration: 1.15,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(stop.walkPos.x + 0.35, 2.05, stop.walkPos.z + 3.2),
+          toPos: rawToPos,
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(stop.walkPos.x, 1.55, stop.walkPos.z - 1.8),
+          toTarget: stop.framePos.clone(),
         };
       }
     } else if (tourRequest.type === 'secret_room') {
       const sc = rt.museum.secretRoomCenter;
       rt.coupleRig.position.copy(sc);
-      rt.coupleRig.rotation.y = -Math.PI * 0.5; // Face east toward Heart Light Show & Banner
+      rt.coupleRig.rotation.y = -Math.PI * 0.5;
       savedCouplePos.current.copy(sc);
       savedCoupleYaw.current = -Math.PI * 0.5;
       rt.flight = {
@@ -472,6 +532,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         toTarget: new THREE.Vector3(sc.x + 2.4, 1.68, sc.z),
       };
     } else if (tourRequest.type === 'proposal') {
+      rt.museum.loadAllGalleryPhotos();
       const pPos = rt.museum.proposalPosition;
       rt.coupleRig.position.copy(pPos);
       rt.coupleRig.rotation.y = 0;
@@ -481,14 +542,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         elapsed: 0,
         duration: 1.45,
         fromPos: rt.camera.position.clone(),
-        toPos: new THREE.Vector3(-0.22, 1.72, pPos.z + 3.9),
+        toPos: new THREE.Vector3(-0.22, 1.78, pPos.z + 3.9),
         fromTarget: rt.controls.target.clone(),
-        toTarget: new THREE.Vector3(0, 1.45, pPos.z - 1.6),
+        toTarget: new THREE.Vector3(0, 1.55, pPos.z - 2.2),
       };
     } else if (tourRequest.type === 'reset') {
-      rt.coupleRig.position.set(0, 0, 8.6);
+      const startPos = rt.museum.entranceStartPos;
+      rt.coupleRig.position.copy(startPos);
       rt.coupleRig.rotation.y = 0;
-      savedCouplePos.current.set(0, 0, 8.6);
+      savedCouplePos.current.copy(startPos);
       savedCoupleYaw.current = 0;
       rt.proposalTriggered = false;
       rt.flight.active = false;
@@ -524,8 +586,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.84;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75));
+    renderer.toneMappingExposure = 0.88;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -540,24 +602,33 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = 0.28;
+    scene.environmentIntensity = 0.24;
     pmrem.dispose();
+
+    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+    const museum = buildVideoMuseumScene(
+      scene,
+      memoriesRef.current,
+      customRef.current.museumTitle || 'Our Museum',
+      maxAnisotropy,
+      isSoftwareGl
+    );
 
     const camera = new THREE.PerspectiveCamera(
       48,
       container.clientWidth / Math.max(container.clientHeight, 1),
       0.1,
-      85
+      95
     );
     if (stageRef.current === 'intro') {
-      camera.position.set(0, 2.05, 20.6);
+      camera.position.set(0, 2.05, museum.doorZ + 8.6);
     } else if (stageRef.current === 'entrance') {
-      camera.position.set(0, 2.05, 19.6);
+      camera.position.set(0, 2.05, museum.doorZ + 8.2);
     } else {
       camera.position.set(
         savedCouplePos.current.x + 0.45,
         2.15,
-        savedCouplePos.current.z + 3.8
+        savedCouplePos.current.z + 3.7
       );
     }
 
@@ -570,7 +641,7 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
     controls.minDistance = 2.0;
     controls.maxDistance = 14.0;
     if (stageRef.current === 'intro' || stageRef.current === 'entrance') {
-      controls.target.set(0, 1.9, 11.4);
+      controls.target.set(0, 1.9, museum.doorZ);
     } else {
       controls.target.copy(savedCouplePos.current).add(new THREE.Vector3(0, 1.4, -1.2));
     }
@@ -583,22 +654,13 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
       composer.addPass(new RenderPass(scene, camera));
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(container.clientWidth, container.clientHeight),
-        0.15,
-        0.35,
-        0.9
+        0.08,
+        0.25,
+        0.94
       );
       composer.addPass(bloomPass);
       composer.addPass(new OutputPass());
     }
-
-    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-    const museum = buildVideoMuseumScene(
-      scene,
-      memoriesRef.current,
-      customRef.current.museumTitle || 'Our Museum',
-      maxAnisotropy,
-      isSoftwareGl
-    );
 
     const currT = getTranslations(customRef.current.language);
     const currSender = customRef.current.yourName.trim() || 'Partner 1';
@@ -907,15 +969,17 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         // Camera smoothly glides through open doorway inside to couple's starting spot (0.65s -> 4.65s)
         const glideT = THREE.MathUtils.clamp((tIntro - 0.65) / 4.0, 0, 1);
         const glideEase = easeInOutCubic(glideT);
+        const dZ = museum.doorZ;
+        const sZ = museum.entranceStartPos.z;
         _camGoalPos.set(
           THREE.MathUtils.lerp(0, 0.45, glideEase),
           THREE.MathUtils.lerp(2.05, 2.18, glideEase),
-          THREE.MathUtils.lerp(19.6, 12.45, glideEase)
+          THREE.MathUtils.lerp(dZ + 8.2, sZ + 3.7, glideEase)
         );
         _camGoalTarget.set(
           0,
           THREE.MathUtils.lerp(1.9, 1.42, glideEase),
-          THREE.MathUtils.lerp(11.4, 7.15, glideEase)
+          THREE.MathUtils.lerp(dZ, sZ - 1.5, glideEase)
         );
         camera.position.copy(_camGoalPos);
         controls.target.copy(_camGoalTarget);
@@ -993,8 +1057,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             museum.secretRoomBounds,
             secretUnlockedRef.current
           );
-          coupleRig.position.x = clamped.x;
-          coupleRig.position.z = clamped.z;
+          const resolved = resolveObstaclesXZ(
+            clamped.x,
+            clamped.z,
+            museum.obstacles,
+            0.46,
+            false
+          );
+          coupleRig.position.x = resolved.x;
+          coupleRig.position.z = resolved.z;
 
           const targetYaw = Math.atan2(-vel.x, -vel.y);
           let diff = targetYaw - coupleRig.rotation.y;
@@ -1005,6 +1076,14 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
           walkSpeed = THREE.MathUtils.clamp(mag / speed, 0, 1);
           savedCouplePos.current.copy(coupleRig.position);
           savedCoupleYaw.current = coupleRig.rotation.y;
+        }
+
+        // Lazy-load gallery photos when couple approaches or enters each themed gallery
+        for (const gz of museum.galleryZones) {
+          if (coupleRig.position.z <= gz.zMax + 4.8 && coupleRig.position.z >= gz.zMin - 4.8) {
+            museum.loadGalleryPhotos(gz.index);
+            museum.loadGalleryPhotos(gz.index + 1);
+          }
         }
 
         const pZ = museum.proposalPosition.z;
@@ -1103,6 +1182,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         coupleRig.rotation.y += diff * (1 - Math.exp(-7 * dt));
       }
 
+      if (currStage !== 'entrance' && currStage !== 'intro') {
+        const targetFloorY = museum.getFloorHeightAt(coupleRig.position.x, coupleRig.position.z);
+        coupleRig.position.y = THREE.MathUtils.damp(coupleRig.position.y, targetFloorY, 12, dt);
+      }
+
       updateCoupleAnimation(
         theo,
         luna,
@@ -1169,20 +1253,20 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         } else if (rt.autoCameraActive) {
           const pZ = museum.proposalPosition.z;
           if (currStage === 'entrance') {
-            _camGoalPos.set(0, 2.05, 19.6);
-            _camGoalTarget.set(0, 1.85, 11.4);
+            _camGoalPos.set(0, 2.05, museum.doorZ + 8.2);
+            _camGoalTarget.set(0, 1.85, museum.doorZ);
           } else if (currStage === 'tour') {
             const sinY = Math.sin(coupleRig.rotation.y);
             const cosY = Math.cos(coupleRig.rotation.y);
             _camGoalPos.set(
-              coupleRig.position.x + sinY * 3.85 + 0.45,
-              2.18,
-              coupleRig.position.z + cosY * 3.85
+              coupleRig.position.x + sinY * 3.65 + cosY * 0.35,
+              2.15,
+              coupleRig.position.z + cosY * 3.65 - sinY * 0.35
             );
             _camGoalTarget.set(
-              coupleRig.position.x - sinY * (1.45 + walkSpeed * 0.75),
-              1.42,
-              coupleRig.position.z - cosY * (1.45 + walkSpeed * 0.75)
+              coupleRig.position.x - sinY * (1.55 + walkSpeed * 0.75),
+              1.44,
+              coupleRig.position.z - cosY * (1.55 + walkSpeed * 0.75)
             );
           } else if (currStage === 'dance') {
             rt.danceState.orbitAngle += dt * 0.26;
@@ -1199,8 +1283,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               _camGoalPos.set(_vecA.x + 0.36, _vecA.y + 0.24, _vecA.z + 0.88);
               _camGoalTarget.copy(_vecA);
             } else {
-              _camGoalPos.set(-0.08, 1.05, pZ + 1.15);
-              _camGoalTarget.set(-0.32, 0.72, pZ + 0.08);
+              _camGoalPos.set(-0.08, 1.12, pZ + 1.15);
+              _camGoalTarget.set(-0.32, 0.78, pZ + 0.08);
             }
           } else if (
             currStage === 'memory_flash' ||
@@ -1208,8 +1292,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             currStage === 'proposing' ||
             currStage === 'proposal_modal'
           ) {
-            _camGoalPos.set(-0.22, 1.72, pZ + 3.9);
-            _camGoalTarget.set(0, 1.45, pZ - 1.6);
+            _camGoalPos.set(-0.22, 1.78, pZ + 3.9);
+            _camGoalTarget.set(0, 1.55, pZ - 2.2);
           } else if (currStage === 'yes_celebration') {
             // Low-angle slow-motion orbit + cinematic push-in on Yes
             rt.yesSlowMo.orbitAngle += dt * 0.64;
@@ -1222,22 +1306,22 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               lowY,
               coupleRig.position.z + Math.cos(rt.yesSlowMo.orbitAngle) * radius
             );
-            _camGoalTarget.set(coupleRig.position.x, 1.28, coupleRig.position.z);
+            _camGoalTarget.set(coupleRig.position.x, 1.32, coupleRig.position.z);
           } else if (currStage === 'accepted' || currStage === 'kiss_prompt') {
-            _camGoalPos.set(0, 1.65, pZ + 3.4);
-            _camGoalTarget.set(0, 1.42, pZ - 1.2);
+            _camGoalPos.set(0, 1.7, pZ + 3.4);
+            _camGoalTarget.set(0, 1.48, pZ - 1.4);
           } else if (currStage === 'kissing') {
             rt.kissOrbitAngle += dt * 0.22;
             const radius = 2.65;
             _camGoalPos.set(
               coupleRig.position.x + Math.sin(rt.kissOrbitAngle) * radius,
-              1.52,
+              1.56,
               coupleRig.position.z + Math.cos(rt.kissOrbitAngle) * radius
             );
-            _camGoalTarget.set(coupleRig.position.x, 1.25, coupleRig.position.z);
+            _camGoalTarget.set(coupleRig.position.x, 1.3, coupleRig.position.z);
           }
 
-          // Keep camera comfortably inside the hall, Flower Tunnel & secret room walls
+          // Keep camera comfortably inside rooms, archway partitions, Flower Tunnel & secret room
           if (currStage !== 'entrance') {
             const camClamped = clampInsideMuseumXZ(
               coupleRig.position.x,
@@ -1247,8 +1331,15 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               museum.secretRoomBounds,
               secretUnlockedRef.current
             );
-            _camGoalPos.x = camClamped.x;
-            _camGoalPos.z = camClamped.z;
+            const camWallSafe = resolveObstaclesXZ(
+              camClamped.x,
+              camClamped.z,
+              museum.obstacles,
+              0.38,
+              true
+            );
+            _camGoalPos.x = camWallSafe.x;
+            _camGoalPos.z = camWallSafe.z;
 
             if (
               _camGoalPos.z >= tb.minZ - 0.15 &&
@@ -1281,20 +1372,38 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
 
       controls.update();
 
-      // Ensure user orbit dragging also keeps camera strictly inside the Flower Tunnel while inside it
-      if (
-        currStage !== 'intro' &&
-        currStage !== 'entrance' &&
-        camera.position.z >= tb.minZ - 0.1 &&
-        camera.position.z <= tb.maxZ + 0.1 &&
-        Math.abs(coupleRig.position.x) <= tb.halfWidth
-      ) {
-        camera.position.x = THREE.MathUtils.clamp(
+      // Ensure user orbit dragging keeps camera strictly inside rooms, archways & Flower Tunnel
+      if (currStage !== 'intro' && currStage !== 'entrance') {
+        const orbitClamped = clampInsideMuseumXZ(
+          coupleRig.position.x,
           camera.position.x,
-          -(tb.halfWidth - 0.34),
-          tb.halfWidth - 0.34
+          camera.position.z,
+          b,
+          museum.secretRoomBounds,
+          secretUnlockedRef.current
         );
-        camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.42, tb.peakY - 0.44);
+        const orbitWallSafe = resolveObstaclesXZ(
+          orbitClamped.x,
+          orbitClamped.z,
+          museum.obstacles,
+          0.35,
+          true
+        );
+        camera.position.x = orbitWallSafe.x;
+        camera.position.z = orbitWallSafe.z;
+
+        if (
+          camera.position.z >= tb.minZ - 0.1 &&
+          camera.position.z <= tb.maxZ + 0.1 &&
+          Math.abs(coupleRig.position.x) <= tb.halfWidth
+        ) {
+          camera.position.x = THREE.MathUtils.clamp(
+            camera.position.x,
+            -(tb.halfWidth - 0.34),
+            tb.halfWidth - 0.34
+          );
+          camera.position.y = THREE.MathUtils.clamp(camera.position.y, 0.42, tb.peakY - 0.44);
+        }
       }
 
       if (composer && useBloom) {

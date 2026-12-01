@@ -661,13 +661,13 @@ export function buildBengaliRoomOverlay(
     pradip.position.set(4.5, 0, zMax - 1.5);
     grp.add(pradip);
   } else if (roomId === 'gallery') {
-    // Earthen Diya sets in corners + Shankha stand
+    // Earthen Diya sets in corners + Shankha stand (kept clear of multi-gallery partition walls)
     const diyaL = buildDiyaSetGroup(kit, flamesOut, true);
-    diyaL.position.set(-4.6, 0, centerZ);
+    diyaL.position.set(-4.75, 0, zMax - 2.3);
     grp.add(diyaL);
 
     const shankha = buildShankhaStand(kit);
-    shankha.position.set(4.65, 0, centerZ);
+    shankha.position.set(4.75, 0, zMax - 2.3);
     grp.add(shankha);
   } else if (roomId === 'sanctuary') {
     // Decorated Palki showcase & Brass Pradip lamps flanking the proposal sanctuary

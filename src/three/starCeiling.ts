@@ -31,7 +31,8 @@ interface FloatingLantern {
 export function createStarCeilingSystem(
   roomRanges: Record<RoomId, { zMin: number; zMax: number }>,
   hallWidth: number,
-  wallHeight: number
+  wallHeight: number,
+  sanctuaryCeilingHeight = wallHeight
 ): StarCeilingSystem {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
@@ -44,6 +45,7 @@ export function createStarCeilingSystem(
   const zGlobalMin = roomRanges.sanctuary.zMin;
   const zGlobalMax = roomRanges.foyer.zMax;
   const spanZ = zGlobalMax - zGlobalMin;
+  const maxCeiling = Math.max(wallHeight, sanctuaryCeilingHeight);
 
   // 1. Per-room night-sky glass canopy (only shown for rooms with Star Ceiling enabled)
   const canopyMat = track(
@@ -61,6 +63,7 @@ export function createStarCeilingSystem(
     const r = roomRanges[rid];
     const rLen = Math.max(2, r.zMax - r.zMin);
     const rMid = (r.zMin + r.zMax) / 2;
+    const baseH = rid === 'sanctuary' ? sanctuaryCeilingHeight : wallHeight;
 
     const rg = new THREE.Group();
     rg.visible = false;
@@ -70,7 +73,7 @@ export function createStarCeilingSystem(
       canopyMat
     );
     canopy.rotation.x = Math.PI / 2;
-    canopy.position.set(0, wallHeight + 2.4, rMid);
+    canopy.position.set(0, baseH + 1.8, rMid);
     rg.add(canopy);
 
     group.add(rg);
@@ -92,9 +95,12 @@ export function createStarCeilingSystem(
   ];
 
   for (let i = 0; i < starCount; i++) {
+    const sz = zGlobalMin + Math.random() * spanZ;
+    const isSanct = sz <= roomRanges.sanctuary.zMax;
+    const localBase = isSanct ? sanctuaryCeilingHeight : wallHeight;
     starPos[i * 3] = (Math.random() - 0.5) * (hallWidth + 1.0);
-    starPos[i * 3 + 1] = wallHeight + 0.35 + Math.random() * 1.9;
-    starPos[i * 3 + 2] = zGlobalMin + Math.random() * spanZ;
+    starPos[i * 3 + 1] = localBase + 0.25 + Math.random() * 1.45;
+    starPos[i * 3 + 2] = sz;
     starPhase[i] = Math.random() * Math.PI * 2;
     starSize[i] = 1.4 + Math.random() * 2.8;
     const col = palette[i % palette.length];
@@ -113,7 +119,7 @@ export function createStarCeilingSystem(
     new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
-        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
       },
       vertexShader: `
         attribute float aPhase;
@@ -198,10 +204,11 @@ export function createStarCeilingSystem(
   for (let i = 0; i < lanternCount; i++) {
     const room = rooms[i % rooms.length];
     const r = roomRanges[room];
+    const baseH = room === 'sanctuary' ? sanctuaryCeilingHeight : wallHeight;
     lanterns.push({
       room,
       x: (Math.random() - 0.5) * (hallWidth - 2.2),
-      y: wallHeight - 0.4 + Math.random() * 2.2,
+      y: baseH - 0.4 + Math.random() * 1.8,
       z: r.zMin + Math.random() * (r.zMax - r.zMin),
       speedY: 0.16 + Math.random() * 0.14,
       swayPhase: Math.random() * Math.PI * 2,
@@ -237,7 +244,7 @@ export function createStarCeilingSystem(
             s.nextSpawn = 10 + Math.random() * 5; // 10-15 seconds interval
             s.start.set(
               (Math.random() - 0.5) * (hallWidth - 2),
-              wallHeight + 1.4 + Math.random() * 0.6,
+              maxCeiling + 0.95 + Math.random() * 0.5,
               zGlobalMin + Math.random() * spanZ
             );
             s.vel.set(
@@ -277,9 +284,10 @@ export function createStarCeilingSystem(
           lanternInst.setMatrixAt(i, dummy.matrix);
           continue;
         }
+        const baseH = l.room === 'sanctuary' ? sanctuaryCeilingHeight : wallHeight;
         l.y += l.speedY * dt;
-        if (l.y > wallHeight + 2.2) {
-          l.y = wallHeight - 0.45;
+        if (l.y > baseH + 1.65) {
+          l.y = baseH - 0.45;
           const r = roomRanges[l.room];
           l.x = (Math.random() - 0.5) * (hallWidth - 2.2);
           l.z = r.zMin + Math.random() * (r.zMax - r.zMin);
