@@ -1350,53 +1350,60 @@ export function updateCoupleAnimation(
   if (theo.ringInBoxGroup) theo.ringInBoxGroup.visible = true;
   if (theo.ringLight) theo.ringLight.intensity = 0;
 
-  // Post-Dance Smiling Hand-Heart Pose for Framed Keepsake Photo
+  // Post-Dance Smiling Hand-Heart Pose facing the camera (+Z) for Framed Keepsake Photo
   if (stage === 'heart_pose') {
-    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.195, rate);
-    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0, rate);
-    theo.root.rotation.y = THREE.MathUtils.lerp(theo.root.rotation.y, 0.04, rate);
+    const faceCamRate = Math.max(rate, 0.24);
+    theo.root.position.x = THREE.MathUtils.lerp(theo.root.position.x, -0.235, faceCamRate);
+    theo.root.position.z = THREE.MathUtils.lerp(theo.root.position.z, 0, faceCamRate);
+    let tDiff = Math.PI - 0.05 - theo.root.rotation.y;
+    while (tDiff > Math.PI) tDiff -= Math.PI * 2;
+    while (tDiff < -Math.PI) tDiff += Math.PI * 2;
+    theo.root.rotation.y += tDiff * faceCamRate;
 
-    luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.195, rate);
-    luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0, rate);
-    luna.root.rotation.y = THREE.MathUtils.lerp(luna.root.rotation.y, -0.04, rate);
+    luna.root.position.x = THREE.MathUtils.lerp(luna.root.position.x, 0.235, faceCamRate);
+    luna.root.position.z = THREE.MathUtils.lerp(luna.root.position.z, 0, faceCamRate);
+    let lDiff = Math.PI + 0.05 - luna.root.rotation.y;
+    while (lDiff > Math.PI) lDiff -= Math.PI * 2;
+    while (lDiff < -Math.PI) lDiff += Math.PI * 2;
+    luna.root.rotation.y += lDiff * faceCamRate;
 
     [theo, luna].forEach((av, idx) => {
-      av.bodyPivot.position.y = THREE.MathUtils.lerp(av.bodyPivot.position.y, idleBreath, rate);
-      av.bodyPivot.rotation.x = THREE.MathUtils.lerp(av.bodyPivot.rotation.x, 0, rate);
-      // Slight affectionate head-to-head lean together
+      av.bodyPivot.position.y = THREE.MathUtils.lerp(av.bodyPivot.position.y, idleBreath, faceCamRate);
+      av.bodyPivot.rotation.x = THREE.MathUtils.lerp(av.bodyPivot.rotation.x, 0, faceCamRate);
+      // Slight affectionate head-to-head lean toward center (when facing +Z, local +X = world -X)
       av.bodyPivot.rotation.z = THREE.MathUtils.lerp(
         av.bodyPivot.rotation.z,
-        idx === 0 ? -0.055 : 0.055,
-        rate
+        idx === 0 ? 0.055 : -0.055,
+        faceCamRate
       );
-      av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(av.leftLegPivot.rotation.x, 0, rate);
-      av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(av.rightLegPivot.rotation.x, 0, rate);
-      av.leftKneePivot.rotation.x = THREE.MathUtils.lerp(av.leftKneePivot.rotation.x, 0, rate);
-      av.rightKneePivot.rotation.x = THREE.MathUtils.lerp(av.rightKneePivot.rotation.x, 0, rate);
-      av.headGroup.rotation.x = THREE.MathUtils.lerp(av.headGroup.rotation.x, -0.03, rate);
+      av.leftLegPivot.rotation.x = THREE.MathUtils.lerp(av.leftLegPivot.rotation.x, 0, faceCamRate);
+      av.rightLegPivot.rotation.x = THREE.MathUtils.lerp(av.rightLegPivot.rotation.x, 0, faceCamRate);
+      av.leftKneePivot.rotation.x = THREE.MathUtils.lerp(av.leftKneePivot.rotation.x, 0, faceCamRate);
+      av.rightKneePivot.rotation.x = THREE.MathUtils.lerp(av.rightKneePivot.rotation.x, 0, faceCamRate);
+      av.headGroup.rotation.x = THREE.MathUtils.lerp(av.headGroup.rotation.x, -0.03, faceCamRate);
     });
 
-    // Outer arms raised overhead forming a clean heart arch framing their smiling faces
-    theo.leftArmPivot.rotation.x = THREE.MathUtils.lerp(theo.leftArmPivot.rotation.x, 0.14, rate);
-    theo.leftArmPivot.rotation.z = THREE.MathUtils.lerp(theo.leftArmPivot.rotation.z, -2.86, rate);
-    theo.leftForePivot.rotation.x = THREE.MathUtils.lerp(theo.leftForePivot.rotation.x, 0.08, rate);
-    theo.leftForePivot.rotation.z = THREE.MathUtils.lerp(theo.leftForePivot.rotation.z, -1.68, rate);
+    // Outer arms (theo's right, luna's left when facing +Z) curve overhead into a heart arch
+    theo.rightArmPivot.rotation.x = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.x, 0.18, faceCamRate);
+    theo.rightArmPivot.rotation.z = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.z, 2.82, faceCamRate);
+    theo.rightForePivot.rotation.x = THREE.MathUtils.lerp(theo.rightForePivot.rotation.x, 0.08, faceCamRate);
+    theo.rightForePivot.rotation.z = THREE.MathUtils.lerp(theo.rightForePivot.rotation.z, 1.62, faceCamRate);
 
-    luna.rightArmPivot.rotation.x = THREE.MathUtils.lerp(luna.rightArmPivot.rotation.x, 0.14, rate);
-    luna.rightArmPivot.rotation.z = THREE.MathUtils.lerp(luna.rightArmPivot.rotation.z, 2.86, rate);
-    luna.rightForePivot.rotation.x = THREE.MathUtils.lerp(luna.rightForePivot.rotation.x, 0.08, rate);
-    luna.rightForePivot.rotation.z = THREE.MathUtils.lerp(luna.rightForePivot.rotation.z, 1.68, rate);
+    luna.leftArmPivot.rotation.x = THREE.MathUtils.lerp(luna.leftArmPivot.rotation.x, 0.18, faceCamRate);
+    luna.leftArmPivot.rotation.z = THREE.MathUtils.lerp(luna.leftArmPivot.rotation.z, -2.82, faceCamRate);
+    luna.leftForePivot.rotation.x = THREE.MathUtils.lerp(luna.leftForePivot.rotation.x, 0.08, faceCamRate);
+    luna.leftForePivot.rotation.z = THREE.MathUtils.lerp(luna.leftForePivot.rotation.z, -1.62, faceCamRate);
 
-    // Inner hands meet gently at chest height in front forming a soft shared heart
-    theo.rightArmPivot.rotation.x = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.x, 0.78, rate);
-    theo.rightArmPivot.rotation.z = THREE.MathUtils.lerp(theo.rightArmPivot.rotation.z, 0.34, rate);
-    theo.rightForePivot.rotation.x = THREE.MathUtils.lerp(theo.rightForePivot.rotation.x, 0.35, rate);
-    theo.rightForePivot.rotation.z = THREE.MathUtils.lerp(theo.rightForePivot.rotation.z, 0.56, rate);
+    // Inner hands (theo's left, luna's right when facing +Z) meet gently in front forming a shared heart
+    theo.leftArmPivot.rotation.x = THREE.MathUtils.lerp(theo.leftArmPivot.rotation.x, 0.84, faceCamRate);
+    theo.leftArmPivot.rotation.z = THREE.MathUtils.lerp(theo.leftArmPivot.rotation.z, -0.34, faceCamRate);
+    theo.leftForePivot.rotation.x = THREE.MathUtils.lerp(theo.leftForePivot.rotation.x, 0.36, faceCamRate);
+    theo.leftForePivot.rotation.z = THREE.MathUtils.lerp(theo.leftForePivot.rotation.z, -0.56, faceCamRate);
 
-    luna.leftArmPivot.rotation.x = THREE.MathUtils.lerp(luna.leftArmPivot.rotation.x, 0.78, rate);
-    luna.leftArmPivot.rotation.z = THREE.MathUtils.lerp(luna.leftArmPivot.rotation.z, -0.34, rate);
-    luna.leftForePivot.rotation.x = THREE.MathUtils.lerp(luna.leftForePivot.rotation.x, 0.35, rate);
-    luna.leftForePivot.rotation.z = THREE.MathUtils.lerp(luna.leftForePivot.rotation.z, -0.56, rate);
+    luna.rightArmPivot.rotation.x = THREE.MathUtils.lerp(luna.rightArmPivot.rotation.x, 0.84, faceCamRate);
+    luna.rightArmPivot.rotation.z = THREE.MathUtils.lerp(luna.rightArmPivot.rotation.z, 0.34, faceCamRate);
+    luna.rightForePivot.rotation.x = THREE.MathUtils.lerp(luna.rightForePivot.rotation.x, 0.36, faceCamRate);
+    luna.rightForePivot.rotation.z = THREE.MathUtils.lerp(luna.rightForePivot.rotation.z, 0.56, faceCamRate);
     return;
   }
 

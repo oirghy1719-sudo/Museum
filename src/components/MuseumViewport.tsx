@@ -747,11 +747,11 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
         rt.flight = {
           active: true,
           elapsed: 0,
-          duration: 0.95,
+          duration: 0.9,
           fromPos: rt.camera.position.clone(),
-          toPos: new THREE.Vector3(-0.06, 1.04, pPos.z + 1.25),
+          toPos: new THREE.Vector3(0.48, 0.98, pPos.z + 1.48),
           fromTarget: rt.controls.target.clone(),
-          toTarget: new THREE.Vector3(-0.22, 0.78, pPos.z + 0.1),
+          toTarget: new THREE.Vector3(-0.08, 0.74, pPos.z + 0.1),
         };
       } else if (stage === 'proposing') {
         const pPos = rt.museum.proposalPosition;
@@ -1990,14 +1990,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
             );
             _camGoalTarget.set(coupleRig.position.x, 1.24, coupleRig.position.z);
           } else if (currStage === 'ring_closeup') {
-            if (theo.ringTarget) {
-              theo.ringTarget.getWorldPosition(_vecA);
-              _camGoalPos.set(_vecA.x + 0.36, _vecA.y + 0.24, _vecA.z + 0.88);
-              _camGoalTarget.copy(_vecA);
-            } else {
-              _camGoalPos.set(-0.06, 1.04, pZ + 1.25);
-              _camGoalTarget.set(-0.22, 0.78, pZ + 0.1);
-            }
+            _camGoalPos.set(0.48, 0.98, pZ + 1.48);
+            _camGoalTarget.set(-0.08, 0.74, pZ + 0.1);
           } else if (
             currStage === 'memory_flash' ||
             currStage === 'countdown' ||
@@ -2024,8 +2018,8 @@ export const MuseumViewport: React.FC<MuseumViewportProps> = ({
               _camGoalTarget.set(coupleRig.position.x, 1.28, coupleRig.position.z);
             }
           } else if (currStage === 'heart_pose') {
-            _camGoalPos.set(0, 1.32, pZ + 2.38);
-            _camGoalTarget.set(0, 1.24, pZ - 0.15);
+            _camGoalPos.set(0, 1.28, pZ + 2.55);
+            _camGoalTarget.set(0, 1.22, pZ - 0.25);
           } else if (currStage === 'accepted' || currStage === 'kiss_prompt' || currStage === 'final') {
             _camGoalPos.set(0, 1.54, pZ + 2.75);
             _camGoalTarget.set(0, 1.32, pZ - 0.8);
